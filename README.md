@@ -72,17 +72,9 @@ Frontend potom beží na:
 
 http://localhost:3000
 
-🔙 Backend – čo musí bežať
+# 🔙 Backend – čo musí bežať
 
-Frontend očakáva Django REST API (napr. na http://localhost:8000), ktoré poskytuje endpointy ako:
-
-/devices/
-
-/device-groups/
-
-/users/
-
-…
+Frontend očakáva Django REST API (napr. na http://localhost:8000):
 
 1. 🧱 Migrácie databázy
 python manage.py migrate
