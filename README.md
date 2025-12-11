@@ -1,6 +1,7 @@
-🌿 VivaHydra – Frontend
+#🌿 VivaHydra – Frontend
 
-Frontend pre inteligentný systém automatickej obsluhy záhrady a domácnosti.
+
+# Frontend pre inteligentný systém automatickej obsluhy záhrady a domácnosti.
 
 Tento repozitár obsahuje len frontend aplikácie.
 Na plnú funkcionalitu je potrebný aj Django backend (REST API).
@@ -17,7 +18,7 @@ Na plnú funkcionalitu je potrebný aj Django backend (REST API).
 
 🌐 Fetch API + vlastný helper (api.ts) pre volanie Django REST API
 
-✅ Čo potrebuješ
+# ✅ Čo potrebuješ
 
 🔧 Node.js (odporúčané: 18+)
 
@@ -27,15 +28,16 @@ Na plnú funkcionalitu je potrebný aj Django backend (REST API).
 
 🗄️ Databáza pre backend (po migráciách & seed-ovaní)
 
-🚀 Rýchly štart
+
+# 🚀 Rýchly štart
 
 1. ⚙️ Vytvorenie .env z .env.example (NEZABUDNI)
 
 V koreňovom priečinku je pripravený vzor konfigurácie:
 
 cp .env.example .env.local
-# alebo podľa potreby:
-# cp .env.example .env
+alebo podľa potreby:
+cp .env.example .env
 
 
 Potom otvor .env.local (alebo .env) a uprav hodnoty podľa svojho prostredia, napr.:
@@ -45,27 +47,27 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 
 NEXT_PUBLIC_API_BASE_URL musí ukazovať na bežiaci Django backend.
 
-3. 📥 Inštalácia závislostí
+# 3. 📥 Inštalácia závislostí
 
 Použi svoj obľúbený package manager:
 
-# npm
+ npm
 npm install
 
-# alebo yarn
+ alebo yarn
 yarn install
 
-# alebo pnpm
+ alebo pnpm
 pnpm install
 
 4. ▶️ Spustenie vývojového servera
-# npm
+ npm
 npm run dev
 
-# alebo yarn
+ alebo yarn
 yarn dev
 
-# alebo pnpm
+ alebo pnpm
 pnpm dev
 
 
