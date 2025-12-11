@@ -1,6 +1,3 @@
-#VivaHydra – Frontend
-
-
 # Frontend pre inteligentný systém automatickej obsluhy záhrady a domácnosti.
 
 Tento repozitár obsahuje len frontend aplikácie.
