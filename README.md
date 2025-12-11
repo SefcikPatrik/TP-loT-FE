@@ -1,4 +1,4 @@
-#🌿 VivaHydra – Frontend
+#VivaHydra – Frontend
 
 
 # Frontend pre inteligentný systém automatickej obsluhy záhrady a domácnosti.
