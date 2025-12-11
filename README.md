@@ -1,30 +1,96 @@
-# Frontend
+🌿 VivaHydra – Frontend
 
-*Automatically synced with your [v0.app](https://v0.app) deployments*
+Frontend pre inteligentný systém automatickej obsluhy záhrady a domácnosti.
 
-[![Deployed on Vercel](https://img.shields.io/badge/Deployed%20on-Vercel-black?style=for-the-badge&logo=vercel)](https://vercel.com/sefcikpatriks-projects/v0-device-group-dashboard)
-[![Built with v0](https://img.shields.io/badge/Built%20with-v0.app-black?style=for-the-badge)](https://v0.app/chat/gjYqJMc3u6F)
+Tento repozitár obsahuje len frontend aplikácie.
+Na plnú funkcionalitu je potrebný aj Django backend (REST API).
 
-## Overview
+📦 Tech stack
 
-This repository will stay in sync with your deployed chats on [v0.app](https://v0.app).
-Any changes you make to your deployed app will be automatically pushed to this repository from [v0.app](https://v0.app).
+⚛️ React + Next.js (app router, use client komponenty)
 
-## Deployment
+🟦 TypeScript
 
-Your project is live at:
+🎨 Tailwind CSS – utility-first štýlovanie
 
-**[https://vercel.com/sefcikpatriks-projects/v0-device-group-dashboard](https://vercel.com/sefcikpatriks-projects/v0-device-group-dashboard)**
+🧩 Lucide React – ikonky
 
-## Build your app
+🌐 Fetch API + vlastný helper (api.ts) pre volanie Django REST API
 
-Continue building your app on:
+✅ Čo potrebuješ
 
-**[https://v0.app/chat/gjYqJMc3u6F](https://v0.app/chat/gjYqJMc3u6F)**
+🔧 Node.js (odporúčané: 18+)
 
-## How It Works
+📦 npm / yarn / pnpm (podľa preferencie)
 
-1. Create and modify your project using [v0.app](https://v0.app)
-2. Deploy your chats from the v0 interface
-3. Changes are automatically pushed to this repository
-4. Vercel deploys the latest version from this repository
+🐍 Django backend bežiaci napr. na http://localhost:8000
+
+🗄️ Databáza pre backend (po migráciách & seed-ovaní)
+
+🚀 Rýchly štart
+
+1. ⚙️ Vytvorenie .env z .env.example (NEZABUDNI)
+
+V koreňovom priečinku je pripravený vzor konfigurácie:
+
+cp .env.example .env.local
+# alebo podľa potreby:
+# cp .env.example .env
+
+
+Potom otvor .env.local (alebo .env) a uprav hodnoty podľa svojho prostredia, napr.:
+
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+
+
+NEXT_PUBLIC_API_BASE_URL musí ukazovať na bežiaci Django backend.
+
+3. 📥 Inštalácia závislostí
+
+Použi svoj obľúbený package manager:
+
+# npm
+npm install
+
+# alebo yarn
+yarn install
+
+# alebo pnpm
+pnpm install
+
+4. ▶️ Spustenie vývojového servera
+# npm
+npm run dev
+
+# alebo yarn
+yarn dev
+
+# alebo pnpm
+pnpm dev
+
+
+Frontend potom beží na:
+
+http://localhost:3000
+
+🔙 Backend – čo musí bežať
+
+Frontend očakáva Django REST API (napr. na http://localhost:8000), ktoré poskytuje endpointy ako:
+
+/devices/
+
+/device-groups/
+
+/users/
+
+…
+
+1. 🧱 Migrácie databázy
+python manage.py migrate
+
+
+2. 🌱 Seed databázy (naplnenie testovacími dátami)
+
+Ak máš prázdnu DB (alebo chceš demo dáta), spusti:
+
+docker compose exec web python manage.py seed
