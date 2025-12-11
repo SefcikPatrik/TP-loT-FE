@@ -57,7 +57,7 @@ yarn install
  alebo pnpm
 pnpm install
 
-4. ▶️ Spustenie vývojového servera
+# 4. ▶️ Spustenie vývojového servera
  npm
 npm run dev
 
