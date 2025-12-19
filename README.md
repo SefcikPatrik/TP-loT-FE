@@ -64,7 +64,7 @@ pnpm dev
 
 Frontend potom beží na:
 
-http://localhost:8000
+http://localhost:8001
 
 # 🔙 Backend – čo musí bežať
 
