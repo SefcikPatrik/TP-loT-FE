@@ -48,13 +48,10 @@ NEXT_PUBLIC_API_BASE_URL musí ukazovať na bežiaci Django backend.
 
 Použi svoj obľúbený package manager:
 
- npm
 npm install
 
- alebo yarn
 yarn install
 
- alebo pnpm
 pnpm install
 
 # 4. ▶️ Spustenie vývojového servera
