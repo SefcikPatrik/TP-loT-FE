@@ -44,13 +44,6 @@ export function SidebarNav({ isOpen, activeTab }: SidebarNavProps) {
           </Link>
         ))}
       </nav>
-
-      <div className="p-4 border-t border-gray-700">
-        <div className="px-4 py-3 bg-gray-700 rounded-lg">
-          <div className="text-sm font-semibold">John Smith</div>
-          <div className="text-xs text-gray-400">john@vivahyd.com</div>
-        </div>
-      </div>
     </div>
   )
 }

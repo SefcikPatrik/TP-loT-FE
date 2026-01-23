@@ -3,7 +3,8 @@
 import type React from "react"
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { Eye, EyeOff, Droplet } from "lucide-react"
+import { Eye, EyeOff } from "lucide-react"
+import {ApiError, loginUser} from "@/lib/api/api";
 
 export default function LoginPage() {
   const router = useRouter()
@@ -13,28 +14,39 @@ export default function LoginPage() {
   const [error, setError] = useState("")
   const [isLoading, setIsLoading] = useState(false)
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError("")
-    setIsLoading(true)
+    const handleLogin = async (e: React.FormEvent) => {
+        e.preventDefault()
+        setError("")
+        setIsLoading(true)
 
-    // Mock authentication - replace with real API call
-    try {
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+        try {
+            if (!email || !password) {
+                setError("Please enter email and password")
+                return
+            }
 
-      // For demo: accept any email/password
-      if (email && password) {
-        router.push("/dashboard")
-      } else {
-        setError("Please enter email and password")
-      }
-    } catch (err) {
-      setError("Login failed. Please try again.")
-    } finally {
-      setIsLoading(false)
+            const res = await loginUser({ email, password })
+
+            if (res?.detail !== "Login OK") {
+                setError("Login failed")
+                return
+            }
+
+            localStorage.setItem("vh_logged_in", "1")
+            localStorage.setItem("vh_user_email", email)
+
+            router.push("/dashboard")
+        } catch (err: any) {
+            if (err instanceof ApiError) {
+                const detail = (err.info as any)?.detail
+                setError(detail ?? `Request failed (${err.status})`)
+            } else {
+                setError("Login failed. Please try again.")
+            }
+        } finally {
+            setIsLoading(false)
+        }
     }
-  }
 
   return (
     <main className="min-h-screen bg-gradient-to-b from-gray-900 to-gray-800 flex items-center justify-center p-4">

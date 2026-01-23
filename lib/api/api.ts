@@ -99,6 +99,7 @@ export interface DjangoDevice {
     type: string
     created_at?: string
     updated_at?: string
+    status?: any | null
     groups?: (number | DjangoDeviceGroup)[]
 }
 
@@ -243,3 +244,121 @@ export async function deleteDevice(id: string) {
         method: "DELETE",
     })
 }
+
+export type LogPriority = 10 | 20 | 30 | 40 | 50
+export type SystemLogLevel = "debug" | "info" | "warning" | "error" | "critical"
+
+export interface SystemLog {
+    id: number
+    timestamp: string
+    level: SystemLogLevel
+    component: string
+    message: string
+    details?: any
+    device?: string | null
+    group?: number | null
+    group_name?: string | null
+    hardware_id?: string | null
+    priority?: LogPriority
+}
+
+export type SystemLogsQuery = {
+    device?: string
+    hardware_id?: string
+    group?: number
+    group_name?: string
+    priority?: LogPriority
+
+    ordering?: string
+    limit?: number
+    offset?: number
+}
+
+function priorityToLevel(p: number): SystemLogLevel {
+    if (p >= 50) return "critical"
+    if (p >= 40) return "error"
+    if (p >= 30) return "warning"
+    if (p >= 20) return "info"
+    return "debug"
+}
+
+export async function getSystemLogs(query: SystemLogsQuery = {}) {
+    const res = await apiFetch<PaginatedResponse<any>>("/logs/", {
+        method: "GET",
+        query: {
+            ...query,
+            ordering: query.ordering ?? "-timestamp",
+            limit: query.limit ?? 1000,
+            offset: query.offset ?? 0,
+        } as any,
+    })
+
+    const logs: SystemLog[] = (res.results ?? []).map((l: any) => {
+        const level = priorityToLevel(Number(l.priority ?? 20))
+        const component = l.group_name ?? l.hardware_id ?? l.device ?? "—"
+
+        return {
+            id: l.id,
+            timestamp: l.timestamp,
+            level,
+            component,
+            message: l.message,
+            details: l.meta ?? null,
+            device: l.device ?? null,
+            group: l.group ?? null,
+            group_name: l.group_name ?? null,
+            hardware_id: l.hardware_id ?? null,
+            priority: l.priority ?? null,
+        }
+    })
+
+    return { logs, total: res.count ?? logs.length }
+}
+
+export interface DjangoLogEntry {
+    id: number
+    device: string | null
+    group: number | null
+    group_name: string | null
+    hardware_id: string | null
+    message: string
+    priority: LogPriority
+    timestamp: string
+    meta: any | null
+}
+
+export interface DjangoPaginated<T> {
+    count: number
+    next: string | null
+    previous: string | null
+    results: T[]
+}
+
+export type LogsQuery = Query & {
+    device?: string
+    group?: number
+    group_name?: string
+    hardware_id?: string
+    priority?: LogPriority
+    limit?: number
+    offset?: number
+    ordering?: string
+}
+
+export function getLogs(query?: LogsQuery) {
+    return apiFetch<DjangoPaginated<DjangoLogEntry>>("/logs/", {
+        method: "GET",
+        query,
+    })
+}
+
+export async function getDeviceLogs(device: DjangoDevice, limit = 100) {
+    const query: LogsQuery = {
+        limit,
+        ordering: "-timestamp",
+        ...(device.hardware_id ? { hardware_id: device.hardware_id } : { device: device.id }),
+    }
+    const res = await getLogs(query)
+    return res.results
+}
+
