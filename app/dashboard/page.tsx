@@ -754,8 +754,8 @@ export default function DeviceGroupsPage() {
                 }}
                 groupId={selectedGroup?.id ?? 0}
                 groupDevices={selectedGroup?.devices ?? []}
-                rule={editingRule}
                 existingRules={groupRules}
+                rule={editingRule}
                 onSuccess={handleRuleSaved}
             />
 

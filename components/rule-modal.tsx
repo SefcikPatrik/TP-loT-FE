@@ -1,14 +1,16 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { X } from "lucide-react"
+import { Plus, Trash2, X } from "lucide-react"
 import {
     DjangoDevice,
     DjangoConditionRule,
     createConditionRule,
     updateConditionRule,
     type ConditionNode,
+    type ConditionLeafNode,
     type ConditionComparisonOperator,
+    type ConditionLogicalOperator,
 } from "@/lib/api/api"
 
 interface RuleModalProps {
@@ -16,56 +18,110 @@ interface RuleModalProps {
     onClose: () => void
     groupId: number
     groupDevices: DjangoDevice[]
+    existingRules: DjangoConditionRule[]
     onSuccess: (savedRule: DjangoConditionRule) => void
     rule?: DjangoConditionRule | null
-    existingRules: DjangoConditionRule[]
+}
+
+type RuleConditionForm = {
+    sensor_id: string
+    metric: string
+    operator: ConditionComparisonOperator
+    value: number
 }
 
 type RuleFormData = {
     name: string
     action: "start" | "end"
     action_target: string
-    sensor_id: string
-    metric: string
-    operator: ConditionComparisonOperator
-    value: number
+    logicalOperator: ConditionLogicalOperator
+    conditions: RuleConditionForm[]
 }
+
+const defaultCondition = (): RuleConditionForm => ({
+    sensor_id: "",
+    metric: "temp",
+    operator: ">",
+    value: 0,
+})
 
 const defaultFormData: RuleFormData = {
     name: "",
     action: "start",
     action_target: "",
-    sensor_id: "",
-    metric: "temp",
-    operator: ">",
-    value: 0,
+    logicalOperator: "and",
+    conditions: [defaultCondition()],
 }
 
-function extractLeafCondition(conditions: ConditionNode | null | undefined): {
-    sensor_id: string
-    metric: string
-    operator: ConditionComparisonOperator
-    value: number
-} | null {
-    if (!conditions || typeof conditions !== "object") return null
+function flattenLeafConditions(node: ConditionNode | null | undefined): RuleConditionForm[] {
+    if (!node || typeof node !== "object") return []
 
-    if ("conditions" in conditions && Array.isArray(conditions.conditions) && conditions.conditions.length > 0) {
-        return extractLeafCondition(conditions.conditions[0])
+    if ("conditions" in node && Array.isArray(node.conditions)) {
+        return node.conditions.flatMap((child) => flattenLeafConditions(child))
     }
 
-    if ("device_id" in conditions) {
-        return {
-            sensor_id: conditions.device_id ?? "",
-            metric: conditions.metric ?? "temp",
-            operator: (conditions.operator ?? ">") as ConditionComparisonOperator,
-            value:
-                typeof conditions.value === "number"
-                    ? conditions.value
-                    : Number(conditions.value ?? 0),
+    if ("device_id" in node) {
+        return [
+            {
+                sensor_id: node.device_id ?? "",
+                metric: node.metric ?? "temp",
+                operator: (node.operator ?? ">") as ConditionComparisonOperator,
+                value:
+                    typeof node.value === "number"
+                        ? node.value
+                        : Number(node.value ?? 0),
+            },
+        ]
+    }
+
+    return []
+}
+
+function extractLogicalOperator(
+    node: ConditionNode | null | undefined,
+): ConditionLogicalOperator {
+    if (
+        node &&
+        typeof node === "object" &&
+        "conditions" in node &&
+        Array.isArray(node.conditions)
+    ) {
+        return (node.operator ?? "and") as ConditionLogicalOperator
+    }
+
+    return "and"
+}
+
+function getApiErrorMessage(err: any): string {
+    const info = err?.info
+
+    if (!info) return "Failed to save the rule."
+    if (typeof info === "string") return info
+    if (typeof info?.detail === "string") return info.detail
+
+    if (Array.isArray(info?.non_field_errors) && info.non_field_errors.length > 0) {
+        const first = info.non_field_errors[0]
+        if (
+            typeof first === "string" &&
+            first.includes("device_group, name") &&
+            first.includes("unique set")
+        ) {
+            return "A rule with this name already exists in this device group."
         }
+        return info.non_field_errors.join(", ")
     }
 
-    return null
+    if (typeof info?.conditions === "string") return info.conditions
+    if (Array.isArray(info?.conditions)) return info.conditions.join(", ")
+
+    const firstEntry = Object.entries(info)[0]
+    if (firstEntry) {
+        const [field, value] = firstEntry
+        if (Array.isArray(value)) return `${field}: ${value.join(", ")}`
+        if (typeof value === "string") return `${field}: ${value}`
+    }
+
+    return "Failed to save the rule."
 }
 
 export function RuleModal({
@@ -73,9 +129,9 @@ export function RuleModal({
                               onClose,
                               groupId,
                               groupDevices,
+                              existingRules,
                               onSuccess,
                               rule,
-                              existingRules
                           }: RuleModalProps) {
     const [loading, setLoading] = useState(false)
     const [formData, setFormData] = useState<RuleFormData>(defaultFormData)
@@ -84,28 +140,30 @@ export function RuleModal({
 
     const sensors = useMemo(
         () => groupDevices.filter((d) => d.type === "sensor"),
-        [groupDevices]
+        [groupDevices],
     )
 
     const targets = useMemo(
         () => groupDevices.filter((d) => d.type !== "sensor"),
-        [groupDevices]
+        [groupDevices],
     )
 
     useEffect(() => {
         if (!isOpen) return
 
         if (rule) {
-            const leaf = extractLeafCondition(rule.conditions)
+            const extractedConditions = flattenLeafConditions(rule.conditions)
+            const logicalOperator = extractLogicalOperator(rule.conditions)
 
             setFormData({
                 name: rule.name ?? "",
                 action: rule.action ?? "start",
                 action_target: rule.action_target ?? "",
-                sensor_id: leaf?.sensor_id ?? "",
-                metric: leaf?.metric ?? "temp",
-                operator: leaf?.operator ?? ">",
-                value: leaf && Number.isFinite(leaf.value) ? leaf.value : 0,
+                logicalOperator,
+                conditions:
+                    extractedConditions.length > 0
+                        ? extractedConditions
+                        : [defaultCondition()],
             })
             return
         }
@@ -119,19 +177,63 @@ export function RuleModal({
         onClose()
     }
 
+    const updateCondition = (
+        index: number,
+        patch: Partial<RuleConditionForm>,
+    ) => {
+        setFormData((prev) => ({
+            ...prev,
+            conditions: prev.conditions.map((condition, i) =>
+                i === index ? { ...condition, ...patch } : condition,
+            ),
+        }))
+    }
+
+    const addCondition = () => {
+        setFormData((prev) => ({
+            ...prev,
+            conditions: [...prev.conditions, defaultCondition()],
+        }))
+    }
+
+    const removeCondition = (index: number) => {
+        setFormData((prev) => {
+            if (prev.conditions.length === 1) {
+                return {
+                    ...prev,
+                    conditions: [defaultCondition()],
+                }
+            }
+
+            return {
+                ...prev,
+                conditions: prev.conditions.filter((_, i) => i !== index),
+            }
+        })
+    }
+
     const handleSave = async () => {
         const trimmedName = formData.name.trim()
 
-        if (!trimmedName || !formData.sensor_id || !formData.action_target) {
-            alert("Please select both a sensor and a target device.")
+        if (!trimmedName || !formData.action_target) {
+            alert("Please fill in the rule name and target device.")
             return
         }
 
-        // Check duplicate rule name inside this device group
+        const hasInvalidCondition = formData.conditions.some(
+            (condition) =>
+                !condition.sensor_id || !condition.metric.trim(),
+        )
+
+        if (hasInvalidCondition) {
+            alert("Please complete all conditions.")
+            return
+        }
+
         const duplicate = existingRules.find(
             (r) =>
                 r.name.toLowerCase() === trimmedName.toLowerCase() &&
-                r.id !== rule?.id
+                r.id !== rule?.id,
         )
 
         if (duplicate) {
@@ -142,21 +244,31 @@ export function RuleModal({
         setLoading(true)
 
         try {
+            const leafConditions: ConditionLeafNode[] = formData.conditions.map(
+                (condition) => ({
+                    device_id: condition.sensor_id,
+                    metric: condition.metric.trim(),
+                    operator: condition.operator,
+                    value: condition.value,
+                }),
+            )
+
+            const conditionsPayload: ConditionNode =
+                leafConditions.length === 1
+                    ? leafConditions[0]
+                    : {
+                        operator: formData.logicalOperator,
+                        conditions: leafConditions,
+                    }
+
             const payload = {
                 name: trimmedName,
                 device_group: groupId,
                 action: formData.action,
                 action_target: formData.action_target,
                 is_enabled: isEditMode ? (rule?.is_enabled ?? true) : true,
-                conditions: {
-                    device_id: formData.sensor_id,
-                    metric: formData.metric.trim(),
-                    operator: formData.operator,
-                    value: formData.value,
-                },
+                conditions: conditionsPayload,
             }
-
-            console.log("Saving rule payload:", payload)
 
             const res =
                 isEditMode && rule
@@ -168,24 +280,7 @@ export function RuleModal({
         } catch (err: any) {
             console.error("Save rule error:", err)
             console.error("Save rule error info:", err?.info)
-
-            const nonFieldErrors = err?.info?.non_field_errors
-
-            if (
-                Array.isArray(nonFieldErrors) &&
-                nonFieldErrors[0]?.includes("device_group, name")
-            ) {
-                alert("A rule with this name already exists in this device group.")
-            } else {
-                alert(
-                    "Error: " +
-                    JSON.stringify(
-                        err?.info ?? "Failed to save the rule.",
-                        null,
-                        2
-                    )
-                )
-            }
+            alert(`Error: ${getApiErrorMessage(err)}`)
         } finally {
             setLoading(false)
         }
@@ -195,7 +290,7 @@ export function RuleModal({
 
     return (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 text-gray-900">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
                 <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
                     <h3 className="font-bold text-lg text-gray-800">
                         {isEditMode ? "Edit Automation Rule" : "New Automation Rule"}
@@ -210,7 +305,7 @@ export function RuleModal({
                     </button>
                 </div>
 
-                <div className="p-6 space-y-5">
+                <div className="p-6 space-y-5 overflow-y-auto">
                     <div>
                         <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">
                             Automation Name
@@ -220,73 +315,123 @@ export function RuleModal({
                             className="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
                             value={formData.name}
                             onChange={(e) =>
-                                setFormData({ ...formData, name: e.target.value })
+                                setFormData((prev) => ({ ...prev, name: e.target.value }))
                             }
                             placeholder="e.g. Automatic Cooling"
                         />
                     </div>
 
-                    <div className="p-4 bg-indigo-50/30 rounded-xl border border-indigo-100">
-                        <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-2 text-center">
-                            If Sensor
-                        </label>
+                    <div className="p-4 bg-indigo-50/30 rounded-xl border border-indigo-100 space-y-4">
+                        <div className="flex items-center justify-between gap-3">
+                            <label className="block text-[10px] font-bold text-indigo-400 uppercase text-center">
+                                If Conditions
+                            </label>
 
-                        <select
-                            className="w-full p-2.5 bg-white border border-indigo-200 rounded-xl text-sm mb-3 outline-none"
-                            value={formData.sensor_id}
-                            onChange={(e) =>
-                                setFormData({ ...formData, sensor_id: e.target.value })
-                            }
-                        >
-                            <option value="">Select sensor...</option>
-
-                            {sensors.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                    {s.hardware_id || s.id} ({s.sensor_kind || s.type})
-                                </option>
-                            ))}
-                        </select>
-
-                        <div className="flex gap-2">
-                            <input
-                                className="flex-1 p-2 border border-gray-300 rounded-xl text-sm font-mono"
-                                value={formData.metric}
-                                onChange={(e) =>
-                                    setFormData({ ...formData, metric: e.target.value })
-                                }
-                                placeholder="Metric"
-                            />
-
-                            <select
-                                className="w-20 p-2 border border-gray-300 rounded-xl text-sm font-bold bg-white"
-                                value={formData.operator}
-                                onChange={(e) =>
-                                    setFormData({
-                                        ...formData,
-                                        operator: e.target.value as ConditionComparisonOperator,
-                                    })
-                                }
-                            >
-                                <option value=">">&gt;</option>
-                                <option value="<">&lt;</option>
-                                <option value="==">==</option>
-                                <option value="!=">!=</option>
-                                <option value=">=">&gt;=</option>
-                                <option value="<=">&lt;=</option>
-                            </select>
-
-                            <input
-                                type="number"
-                                className="w-24 p-2 border border-gray-300 rounded-xl text-sm font-bold"
-                                value={formData.value}
-                                onChange={(e) =>
-                                    setFormData({
-                                        ...formData,
-                                        value: Number(e.target.value),
-                                    })
-                                }
-                            />
+                            {formData.conditions.length > 1 && (
+                                <select
+                                    className="p-2 border border-indigo-200 rounded-xl text-xs font-bold bg-white"
+                                    value={formData.logicalOperator}
+                                    onChange={(e) =>
+                                        setFormData((prev) => ({
+                                            ...prev,
+                                            logicalOperator: e.target.value as ConditionLogicalOperator,
+                                        }))
+                                    }
+                                >
+                                    <option value="and">AND</option>
+                                    <option value="or">OR</option>
+                                </select>
+                            )}
                         </div>
+
+                        <div className="space-y-3">
+                            {formData.conditions.map((condition, index) => (
+                                <div
+                                    key={index}
+                                    className="rounded-xl border border-indigo-100 bg-white p-3 space-y-3"
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <div className="text-xs font-semibold text-gray-500">
+                                            Condition {index + 1}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => removeCondition(index)}
+                                            className="p-1.5 rounded-md hover:bg-red-50 text-red-600 transition-colors"
+                                            title="Remove condition"
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
+
+                                    <select
+                                        className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
+                                        value={condition.sensor_id}
+                                        onChange={(e) =>
+                                            updateCondition(index, { sensor_id: e.target.value })
+                                        }
+                                    >
+                                        <option value="">Select sensor...</option>
+
+                                        {sensors.map((sensor) => (
+                                            <option key={sensor.id} value={sensor.id}>
+                                                {sensor.hardware_id || sensor.id} ({sensor.sensor_kind || sensor.type})
+                                            </option>
+                                        ))}
+                                    </select>
+
+                                    <div className="flex gap-2">
+                                        <input
+                                            className="flex-1 p-2 border border-gray-300 rounded-xl text-sm font-mono"
+                                            value={condition.metric}
+                                            onChange={(e) =>
+                                                updateCondition(index, { metric: e.target.value })
+                                            }
+                                            placeholder="Metric"
+                                        />
+
+                                        <select
+                                            className="w-24 p-2 border border-gray-300 rounded-xl text-sm font-bold bg-white"
+                                            value={condition.operator}
+                                            onChange={(e) =>
+                                                updateCondition(index, {
+                                                    operator:
+                                                        e.target.value as ConditionComparisonOperator,
+                                                })
+                                            }
+                                        >
+                                            <option value=">">&gt;</option>
+                                            <option value="<">&lt;</option>
+                                            <option value="==">==</option>
+                                            <option value="!=">!=</option>
+                                            <option value=">=">&gt;=</option>
+                                            <option value="<=">&lt;=</option>
+                                        </select>
+
+                                        <input
+                                            type="number"
+                                            className="w-28 p-2 border border-gray-300 rounded-xl text-sm font-bold"
+                                            value={condition.value}
+                                            onChange={(e) =>
+                                                updateCondition(index, {
+                                                    value: Number(e.target.value),
+                                                })
+                                            }
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={addCondition}
+                            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-sm font-semibold"
+                        >
+                            <Plus size={16} />
+                            Add condition
+                        </button>
                     </div>
 
                     <div className="pt-2">
@@ -299,10 +444,10 @@ export function RuleModal({
                                 className="flex-1 p-2.5 border border-gray-300 rounded-xl text-sm font-bold text-indigo-700 bg-white"
                                 value={formData.action}
                                 onChange={(e) =>
-                                    setFormData({
-                                        ...formData,
+                                    setFormData((prev) => ({
+                                        ...prev,
                                         action: e.target.value as "start" | "end",
-                                    })
+                                    }))
                                 }
                             >
                                 <option value="start">TURN ON</option>
@@ -313,17 +458,17 @@ export function RuleModal({
                                 className="flex-[1.5] p-2.5 border border-gray-300 rounded-xl text-sm bg-white outline-none focus:ring-2 focus:ring-indigo-500"
                                 value={formData.action_target}
                                 onChange={(e) =>
-                                    setFormData({
-                                        ...formData,
+                                    setFormData((prev) => ({
+                                        ...prev,
                                         action_target: e.target.value,
-                                    })
+                                    }))
                                 }
                             >
                                 <option value="">Select target device...</option>
 
-                                {targets.map((t) => (
-                                    <option key={t.id} value={t.hardware_id || t.id}>
-                                        {t.hardware_id || t.id} ({t.type})
+                                {targets.map((target) => (
+                                    <option key={target.id} value={target.id}>
+                                        {target.hardware_id || target.id} ({target.type})
                                     </option>
                                 ))}
                             </select>
