@@ -97,6 +97,8 @@ export interface DjangoDevice {
     hardware_id: string | null
     address: string | null
     type: string
+    sensor_kind?: string | null
+    effective_config?: any
     created_at?: string
     updated_at?: string
     status?: any | null
@@ -360,5 +362,91 @@ export async function getDeviceLogs(device: DjangoDevice, limit = 100) {
     }
     const res = await getLogs(query)
     return res.results
+}
+
+export type ConditionComparisonOperator =
+    | ">"
+    | ">="
+    | "<"
+    | "<="
+    | "=="
+    | "!="
+
+export type ConditionLogicalOperator = "and" | "or"
+
+export interface ConditionLeafNode {
+    device_id: string
+    metric: string
+    operator: ConditionComparisonOperator
+    value: any
+}
+
+export interface ConditionGroupNode {
+    operator: ConditionLogicalOperator
+    conditions: ConditionNode[]
+}
+
+export type ConditionNode = ConditionLeafNode | ConditionGroupNode
+
+export interface DjangoConditionRule {
+    id: number
+    name: string
+    device_group: number
+    action: "start" | "end"
+    action_target: string
+    conditions: ConditionNode
+    is_enabled: boolean
+    last_result: boolean | null
+    last_triggered_at: string | null
+    created_at: string
+    updated_at: string
+}
+
+export interface CreateConditionRulePayload {
+    name: string
+    device_group: number
+    action: "start" | "end"
+    action_target: string
+    conditions: ConditionNode
+    is_enabled?: boolean
+}
+
+export type UpdateConditionRulePayload = Partial<CreateConditionRulePayload>
+
+export function getConditionRules(query: Query = {}) {
+    return apiFetch<DjangoConditionRule[] | PaginatedResponse<DjangoConditionRule>>(
+        "/condition-rules/",
+        {
+            method: "GET",
+            query,
+        }
+    ).then((data) => {
+        if (Array.isArray(data)) return data
+        return data.results ?? []
+    })
+}
+
+export function getConditionRule(id: number) {
+    return apiFetch<DjangoConditionRule>(`/condition-rules/${id}/`)
+}
+
+export function createConditionRule(payload: CreateConditionRulePayload) {
+    return apiFetch<DjangoConditionRule>("/condition-rules/", {
+        method: "POST",
+        body: payload,
+    })
+}
+
+export function updateConditionRule(id: number, payload: UpdateConditionRulePayload) {
+    return apiFetch<DjangoConditionRule>(`/condition-rules/${id}/`, {
+        method: "PATCH",
+        body: payload,
+    })
+}
+
+export function deleteConditionRule(id: number) {
+    return apiFetch<void>(`/condition-rules/${id}/`, {
+        method: "DELETE",
+    })
 }
 

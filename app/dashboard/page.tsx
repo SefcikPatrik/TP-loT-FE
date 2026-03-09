@@ -6,10 +6,15 @@ import { SidebarNav } from "@/components/sidebar-nav"
 import {
     DjangoDevice,
     DjangoDeviceGroup,
+    DjangoConditionRule,
     getDevices,
     getDeviceGroups,
     getSystemLogs,
+    getConditionRules,
+    deleteConditionRule,
 } from "@/lib/api/api"
+import {AutomationPanel} from "@/components/animation-panel";
+import {RuleModal} from "@/components/rule-modal";
 
 type DeviceGroupOverall = "ok" | "warning" | "error"
 
@@ -142,8 +147,6 @@ export default function DeviceGroupsPage() {
     const [deviceTypeFilter, setDeviceTypeFilter] = useState<DeviceTypeFilter>("all")
     const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
 
-    const [jsonModalOpen, setJsonModalOpen] = useState(false)
-
     const [deviceGroups, setDeviceGroups] = useState<UiDeviceGroup[]>([])
     const [devices, setDevices] = useState<DjangoDevice[]>([])
 
@@ -156,12 +159,40 @@ export default function DeviceGroupsPage() {
     const [groupLogs, setGroupLogs] = useState<LogEntry[]>([])
     const [groupLogsLoading, setGroupLogsLoading] = useState(false)
     const [groupLogsError, setGroupLogsError] = useState<string | null>(null)
+    const [ruleModalOpen, setRuleModalOpen] = useState(false)
+    const [groupRules, setGroupRules] = useState<DjangoConditionRule[]>([])
+    const [groupRulesLoading, setGroupRulesLoading] = useState(false)
+    const [jsonModalOpen, setJsonModalOpen] = useState(false)
+    const [editingRule, setEditingRule] = useState<DjangoConditionRule | null>(null)
+
+    const handleEditRule = (rule: DjangoConditionRule) => {
+        setEditingRule(rule)
+        setRuleModalOpen(true)
+    }
+
+    const handleDeleteRule = async (rule: DjangoConditionRule) => {
+        const confirmed = window.confirm(`Delete rule "${rule.name}"?`)
+        if (!confirmed) return
+
+        try {
+            await deleteConditionRule(rule.id)
+            setGroupRules((prev) => prev.filter((r) => r.id !== rule.id))
+        } catch (err) {
+            console.error(err)
+            alert("Failed to delete the rule.")
+        }
+    }
 
     const [recentIssues, setRecentIssues] = useState<{ warning: number; error: number; critical: number }>({
         warning: 0,
         error: 0,
         critical: 0,
     })
+
+    const handleCreateRule = () => {
+        setEditingRule(null)
+        setRuleModalOpen(true)
+    }
 
     const loadLogsSummary = async () => {
         try {
@@ -240,26 +271,46 @@ export default function DeviceGroupsPage() {
     useEffect(() => {
         let cancelled = false
 
-        const loadGroupLogs = async () => {
+        const loadGroupDetails = async () => {
             if (!selectedGroupId) {
                 setGroupLogs([])
+                setGroupRules([])
+                setGroupLogsError(null)
                 return
             }
+
             setGroupLogsLoading(true)
+            setGroupRulesLoading(true)
             setGroupLogsError(null)
 
             try {
-                const res = await getSystemLogs({ group: selectedGroupId, limit: 50, ordering: "-timestamp" } as any)
+                const [logsRes, rulesRes] = await Promise.all([
+                    getSystemLogs({ group: selectedGroupId, limit: 50 }),
+                    getConditionRules({ device_group: selectedGroupId }),
+                ])
+
                 if (cancelled) return
-                setGroupLogs((res?.logs ?? []) as LogEntry[])
+
+                setGroupLogs((logsRes?.logs ?? []) as LogEntry[])
+                setGroupRules(rulesRes as DjangoConditionRule[])
             } catch (e) {
-                if (!cancelled) setGroupLogsError("Nepodarilo sa načítať logy skupiny.")
+                console.error("Failed to load group details", e)
+
+                if (!cancelled) {
+                    setGroupLogs([])
+                    setGroupRules([])
+                    setGroupLogsError("Failed to load group details.")
+                }
             } finally {
-                if (!cancelled) setGroupLogsLoading(false)
+                if (!cancelled) {
+                    setGroupLogsLoading(false)
+                    setGroupRulesLoading(false)
+                }
             }
         }
 
-        void loadGroupLogs()
+        void loadGroupDetails()
+
         return () => {
             cancelled = true
         }
@@ -287,6 +338,18 @@ export default function DeviceGroupsPage() {
     const handleSelectGroup = (group: UiDeviceGroup) => {
         setSelectedGroupId(group.id)
         setSelectedGroup(group)
+    }
+
+    const handleRuleSaved = (savedRule: DjangoConditionRule) => {
+        setGroupRules((prev) => {
+            const exists = prev.some((r) => r.id === savedRule.id)
+
+            if (exists) {
+                return prev.map((r) => (r.id === savedRule.id ? savedRule : r))
+            }
+
+            return [savedRule, ...prev]
+        })
     }
 
     const handleRefresh = () => void loadData("refresh")
@@ -418,7 +481,26 @@ export default function DeviceGroupsPage() {
                                         </div>
 
                                         <div className="p-4 md:p-6 flex-1 overflow-auto space-y-6">
-                                            {/* Metrics from group.status */}
+                                            <div>
+                                                <div className="flex items-center justify-between mb-3 gap-3">
+                                                    <h4 className="font-semibold text-gray-900 text-sm md:text-base">Automation rules</h4>
+
+                                                    <button
+                                                        onClick={handleCreateRule}
+                                                        className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs md:text-sm font-semibold hover:bg-indigo-700"
+                                                    >
+                                                        Add rule
+                                                    </button>
+                                                </div>
+
+                                                <AutomationPanel
+                                                    rules={groupRules}
+                                                    loading={groupRulesLoading}
+                                                    onEdit={handleEditRule}
+                                                    onDelete={handleDeleteRule}
+                                                />
+                                            </div>
+
                                             <div>
                                                 <h4 className="font-semibold text-gray-900 mb-3 text-sm md:text-base">Key metrics</h4>
 
@@ -663,6 +745,19 @@ export default function DeviceGroupsPage() {
                     </div>
                 </div>
             </div>
+
+            <RuleModal
+                isOpen={ruleModalOpen && !!selectedGroup}
+                onClose={() => {
+                    setRuleModalOpen(false)
+                    setEditingRule(null)
+                }}
+                groupId={selectedGroup?.id ?? 0}
+                groupDevices={selectedGroup?.devices ?? []}
+                rule={editingRule}
+                existingRules={groupRules}
+                onSuccess={handleRuleSaved}
+            />
 
             {/* JSON Modal */}
             {jsonModalOpen && selectedGroup && (
