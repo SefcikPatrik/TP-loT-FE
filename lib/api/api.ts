@@ -77,14 +77,15 @@ export async function apiFetch<T>(
     return data as T
 }
 
-// ------- TYPY PODĽA TVOJICH MODELov -------
-
 export interface DjangoUser {
     id: number
     name: string
     email: string
+    timezone: string
     last_login: string | null
 }
+
+export type DjangoDeviceType = "valve" | "bulb" | "door" | "sensor" | "other"
 
 export interface DjangoDeviceGroup {
     id: number
@@ -96,7 +97,7 @@ export interface DjangoDevice {
     id: string
     hardware_id: string | null
     address: string | null
-    type: string
+    type: DjangoDeviceType
     sensor_kind?: string | null
     effective_config?: any
     created_at?: string
@@ -105,7 +106,6 @@ export interface DjangoDevice {
     groups?: (number | DjangoDeviceGroup)[]
 }
 
-// ------- USERS -------
 
 export function getUsers() {
     return apiFetch<DjangoUser[]>("/users/")
@@ -135,6 +135,8 @@ export interface LoginPayload {
 
 export interface LoginResponse {
     detail: string
+    id: number
+    email: string
 }
 
 export function loginUser(payload: LoginPayload) {
@@ -221,7 +223,8 @@ export interface CreateDevicePayload {
     id: string
     hardware_id?: string | null
     address?: string | null
-    type: "valve" | "bulb" | "door" | "sensor" | "other"
+    type: DjangoDeviceType
+    sensor_kind?: string | null
     groups?: number[]
 }
 
@@ -372,13 +375,27 @@ export type ConditionComparisonOperator =
     | "=="
     | "!="
 
+export type TimeConditionOperator =
+    | ConditionComparisonOperator
+    | "between"
+    | "not_between"
+
 export type ConditionLogicalOperator = "and" | "or"
 
-export interface ConditionLeafNode {
+export interface SensorConditionNode {
+    type?: "sensor"
     device_id: string
     metric: string
     operator: ConditionComparisonOperator
     value: any
+}
+
+export interface TimeConditionNode {
+    type: "time"
+    operator: TimeConditionOperator
+    value?: string
+    start?: string
+    end?: string
 }
 
 export interface ConditionGroupNode {
@@ -386,12 +403,16 @@ export interface ConditionGroupNode {
     conditions: ConditionNode[]
 }
 
-export type ConditionNode = ConditionLeafNode | ConditionGroupNode
+export type ConditionNode =
+    | SensorConditionNode
+    | TimeConditionNode
+    | ConditionGroupNode
 
 export interface DjangoConditionRule {
     id: number
     name: string
     device_group: number
+    created_by?: number | null
     action: "start" | "end"
     action_target: string
     conditions: ConditionNode
@@ -447,6 +468,20 @@ export function updateConditionRule(id: number, payload: UpdateConditionRulePayl
 export function deleteConditionRule(id: number) {
     return apiFetch<void>(`/condition-rules/${id}/`, {
         method: "DELETE",
+    })
+}
+
+export interface UpdateUserPayload {
+    name?: string
+    email?: string
+    timezone?: string
+    password?: string
+}
+
+export function updateUser(id: number, payload: UpdateUserPayload) {
+    return apiFetch<DjangoUser>(`/users/${id}/`, {
+        method: "PATCH",
+        body: payload,
     })
 }
 

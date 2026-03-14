@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { X } from "lucide-react"
-import { DjangoDevice, DjangoDeviceGroup, updateDevice } from "@/lib/api/api"
+import {DjangoDevice, DjangoDeviceGroup, DjangoDeviceType, updateDevice} from "@/lib/api/api"
 import { UiDevice } from "../_lib/device-ui"
 
 export function EditDeviceModal({
@@ -20,10 +20,12 @@ export function EditDeviceModal({
 }) {
     const [hardwareId, setHardwareId] = useState("")
     const [address, setAddress] = useState("")
-    const [type, setType] = useState<"valve" | "bulb" | "door" | "sensor" | "other">("valve")
+    const [type, setType] = useState<DjangoDeviceType>("valve")
     const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [sensorKind, setSensorKind] = useState("")
+
 
     useEffect(() => {
         if (device) {
@@ -33,6 +35,7 @@ export function EditDeviceModal({
             const groups = (device as any).groups as number[] | undefined
             setSelectedGroupIds(groups && groups.length ? groups : [])
             setError(null)
+            setSensorKind(device.sensor_kind ?? "")
         }
     }, [device, isOpen])
 
@@ -50,6 +53,11 @@ export function EditDeviceModal({
         e.preventDefault()
         setError(null)
 
+        if (type === "sensor" && !sensorKind.trim()) {
+            setError("Sensor kind is required for sensor devices.")
+            return
+        }
+
         try {
             setLoading(true)
 
@@ -57,10 +65,11 @@ export function EditDeviceModal({
                 hardware_id: hardwareId.trim() || null,
                 address: address.trim() || null,
                 type,
+                sensor_kind: type === "sensor" ? sensorKind.trim() || null : null,
                 groups: selectedGroupIds,
             }
 
-            const updated = await updateDevice(device.id, payload as any)
+            const updated = await updateDevice(device.id, payload)
             onUpdated(updated)
             onClose()
         } catch (e) {
@@ -131,6 +140,21 @@ export function EditDeviceModal({
                             <option value="other">Other</option>
                         </select>
                     </div>
+
+                    {type === "sensor" && (
+                        <div>
+                            <label className="block text-xs font-semibold text-gray-700 mb-1">
+                                Sensor Kind <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={sensorKind}
+                                onChange={(e) => setSensorKind(e.target.value)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                                placeholder="e.g. temperature, humidity, moisture"
+                            />
+                        </div>
+                    )}
 
                     <div>
                         <label className="block text-xs font-semibold text-gray-700 mb-1">Groups</label>

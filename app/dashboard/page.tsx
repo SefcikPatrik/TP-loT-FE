@@ -350,6 +350,9 @@ export default function DeviceGroupsPage() {
 
             return [savedRule, ...prev]
         })
+
+        setRuleModalOpen(false)
+        setEditingRule(null)
     }
 
     const handleRefresh = () => void loadData("refresh")

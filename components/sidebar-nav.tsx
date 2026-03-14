@@ -11,7 +11,6 @@ const navigationItems = [
   { id: "groups", label: "Device Groups", icon: "👥", href: "/dashboard" },
   { id: "devices", label: "Devices", icon: "🔌", href: "/dashboard/devices" },
   { id: "logs", label: "Logs", icon: "📝", href: "/dashboard/logs" },
-  { id: "settings", label: "Settings", icon: "⚡", href: "/dashboard/settings" },
   { id: "profile", label: "Profile", icon: "👤", href: "/dashboard/profile" },
 ]
 

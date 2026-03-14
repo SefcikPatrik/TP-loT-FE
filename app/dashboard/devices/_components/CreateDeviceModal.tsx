@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { X } from "lucide-react"
-import { createDevice, DjangoDevice, DjangoDeviceGroup } from "@/lib/api/api"
+import {createDevice, DjangoDevice, DjangoDeviceGroup, DjangoDeviceType} from "@/lib/api/api"
 
 export function CreateDeviceModal({
                                       isOpen,
@@ -18,10 +18,11 @@ export function CreateDeviceModal({
     const [id, setId] = useState("")
     const [hardwareId, setHardwareId] = useState("")
     const [address, setAddress] = useState("")
-    const [type, setType] = useState<"valve" | "bulb" | "door" | "sensor" | "other">("valve")
+    const [type, setType] = useState<DjangoDeviceType>("valve")
     const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [sensorKind, setSensorKind] = useState("")
 
     const resetForm = () => {
         setId("")
@@ -30,6 +31,7 @@ export function CreateDeviceModal({
         setType("valve")
         setSelectedGroupIds([])
         setError(null)
+        setSensorKind("")
     }
 
     const handleClose = () => {
@@ -54,6 +56,11 @@ export function CreateDeviceModal({
             return
         }
 
+        if (type === "sensor" && !sensorKind.trim()) {
+            setError("Sensor kind is required for sensor devices.")
+            return
+        }
+
         try {
             setLoading(true)
 
@@ -62,10 +69,11 @@ export function CreateDeviceModal({
                 hardware_id: hardwareId.trim() || null,
                 address: address.trim() || null,
                 type,
+                sensor_kind: type === "sensor" ? sensorKind.trim() || null : null,
                 groups: selectedGroupIds.length > 0 ? selectedGroupIds : undefined,
             }
 
-            const created = await createDevice(payload as any)
+            const created = await createDevice(payload)
             onCreated(created)
             resetForm()
             onClose()
@@ -144,6 +152,21 @@ export function CreateDeviceModal({
                             <option value="other">Other</option>
                         </select>
                     </div>
+
+                    {type === "sensor" && (
+                        <div>
+                            <label className="block text-xs font-semibold text-gray-700 mb-1">
+                                Sensor Kind <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={sensorKind}
+                                onChange={(e) => setSensorKind(e.target.value)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                                placeholder="e.g. temperature, humidity, moisture"
+                            />
+                        </div>
+                    )}
 
                     <div>
                         <label className="block text-xs font-semibold text-gray-700 mb-1">Groups</label>

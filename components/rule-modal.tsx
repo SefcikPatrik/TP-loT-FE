@@ -8,8 +8,10 @@ import {
     createConditionRule,
     updateConditionRule,
     type ConditionNode,
-    type ConditionLeafNode,
+    type SensorConditionNode,
+    type TimeConditionNode,
     type ConditionComparisonOperator,
+    type TimeConditionOperator,
     type ConditionLogicalOperator,
 } from "@/lib/api/api"
 
@@ -23,53 +25,86 @@ interface RuleModalProps {
     rule?: DjangoConditionRule | null
 }
 
-type RuleConditionForm = {
+type SensorRuleConditionForm = {
+    type: "sensor"
     sensor_id: string
     metric: string
     operator: ConditionComparisonOperator
-    value: number
+    value: number | ""
 }
+
+type TimeRuleConditionForm = {
+    type: "time"
+    operator: TimeConditionOperator
+    value: string
+    start: string
+    end: string
+}
+
+type RuleConditionForm = SensorRuleConditionForm | TimeRuleConditionForm
 
 type RuleFormData = {
     name: string
     action: "start" | "end"
-    action_target: string
     logicalOperator: ConditionLogicalOperator
     conditions: RuleConditionForm[]
 }
 
-const defaultCondition = (): RuleConditionForm => ({
+const defaultSensorCondition = (): SensorRuleConditionForm => ({
+    type: "sensor",
     sensor_id: "",
-    metric: "temp",
+    metric: "",
     operator: ">",
-    value: 0,
+    value: "",
+})
+
+const defaultTimeCondition = (): TimeRuleConditionForm => ({
+    type: "time",
+    operator: ">=",
+    value: "06:00",
+    start: "06:00",
+    end: "09:00",
 })
 
 const defaultFormData: RuleFormData = {
     name: "",
     action: "start",
-    action_target: "",
     logicalOperator: "and",
-    conditions: [defaultCondition()],
+    conditions: [defaultSensorCondition()],
 }
 
-function flattenLeafConditions(node: ConditionNode | null | undefined): RuleConditionForm[] {
+function flattenConditions(node: ConditionNode | null | undefined): RuleConditionForm[] {
     if (!node || typeof node !== "object") return []
 
     if ("conditions" in node && Array.isArray(node.conditions)) {
-        return node.conditions.flatMap((child) => flattenLeafConditions(child))
+        return node.conditions.flatMap((child) => flattenConditions(child))
+    }
+
+    if ("type" in node && node.type === "time") {
+        return [
+            {
+                type: "time",
+                operator: node.operator,
+                value: node.value ?? "",
+                start: node.start ?? "",
+                end: node.end ?? "",
+            },
+        ]
     }
 
     if ("device_id" in node) {
         return [
             {
+                type: "sensor",
                 sensor_id: node.device_id ?? "",
-                metric: node.metric ?? "temp",
-                operator: (node.operator ?? ">") as ConditionComparisonOperator,
+                metric: node.metric ?? "",
+                operator: node.operator,
                 value:
                     typeof node.value === "number"
                         ? node.value
-                        : Number(node.value ?? 0),
+                        : node.value === undefined || node.value === null || node.value === ""
+                            ? ""
+                            : Number(node.value),
             },
         ]
     }
@@ -86,7 +121,7 @@ function extractLogicalOperator(
         "conditions" in node &&
         Array.isArray(node.conditions)
     ) {
-        return (node.operator ?? "and") as ConditionLogicalOperator
+        return node.operator ?? "and"
     }
 
     return "and"
@@ -143,27 +178,25 @@ export function RuleModal({
         [groupDevices],
     )
 
-    const targets = useMemo(
-        () => groupDevices.filter((d) => d.type !== "sensor"),
-        [groupDevices],
-    )
+    const sensorsById = useMemo(() => {
+        return new Map(sensors.map((sensor) => [sensor.id, sensor]))
+    }, [sensors])
 
     useEffect(() => {
         if (!isOpen) return
 
         if (rule) {
-            const extractedConditions = flattenLeafConditions(rule.conditions)
+            const extractedConditions = flattenConditions(rule.conditions)
             const logicalOperator = extractLogicalOperator(rule.conditions)
 
             setFormData({
                 name: rule.name ?? "",
                 action: rule.action ?? "start",
-                action_target: rule.action_target ?? "",
                 logicalOperator,
                 conditions:
                     extractedConditions.length > 0
                         ? extractedConditions
-                        : [defaultCondition()],
+                        : [defaultSensorCondition()],
             })
             return
         }
@@ -177,22 +210,45 @@ export function RuleModal({
         onClose()
     }
 
-    const updateCondition = (
-        index: number,
-        patch: Partial<RuleConditionForm>,
-    ) => {
+    const updateCondition = (index: number, nextCondition: RuleConditionForm) => {
         setFormData((prev) => ({
             ...prev,
             conditions: prev.conditions.map((condition, i) =>
-                i === index ? { ...condition, ...patch } : condition,
+                i === index ? nextCondition : condition,
             ),
+        }))
+    }
+
+    const updateSensorCondition = (
+        index: number,
+        patch: Partial<SensorRuleConditionForm>,
+    ) => {
+        setFormData((prev) => ({
+            ...prev,
+            conditions: prev.conditions.map((condition, i) => {
+                if (i !== index || condition.type !== "sensor") return condition
+                return { ...condition, ...patch }
+            }),
+        }))
+    }
+
+    const updateTimeCondition = (
+        index: number,
+        patch: Partial<TimeRuleConditionForm>,
+    ) => {
+        setFormData((prev) => ({
+            ...prev,
+            conditions: prev.conditions.map((condition, i) => {
+                if (i !== index || condition.type !== "time") return condition
+                return { ...condition, ...patch }
+            }),
         }))
     }
 
     const addCondition = () => {
         setFormData((prev) => ({
             ...prev,
-            conditions: [...prev.conditions, defaultCondition()],
+            conditions: [...prev.conditions, defaultSensorCondition()],
         }))
     }
 
@@ -201,7 +257,7 @@ export function RuleModal({
             if (prev.conditions.length === 1) {
                 return {
                     ...prev,
-                    conditions: [defaultCondition()],
+                    conditions: [defaultSensorCondition()],
                 }
             }
 
@@ -212,18 +268,39 @@ export function RuleModal({
         })
     }
 
+    const handleSensorChange = (index: number, sensorId: string) => {
+        const sensor = sensorsById.get(sensorId)
+        const nextMetric = sensor?.sensor_kind?.trim() || ""
+
+        updateSensorCondition(index, {
+            sensor_id: sensorId,
+            metric: nextMetric,
+        })
+    }
+
     const handleSave = async () => {
         const trimmedName = formData.name.trim()
 
-        if (!trimmedName || !formData.action_target) {
-            alert("Please fill in the rule name and target device.")
+        if (!trimmedName) {
+            alert("Please fill in the rule name.")
             return
         }
 
-        const hasInvalidCondition = formData.conditions.some(
-            (condition) =>
-                !condition.sensor_id || !condition.metric.trim(),
-        )
+        const hasInvalidCondition = formData.conditions.some((condition) => {
+            if (condition.type === "sensor") {
+                return (
+                    !condition.sensor_id ||
+                    !condition.metric.trim() ||
+                    condition.value === ""
+                )
+            }
+
+            if (condition.operator === "between" || condition.operator === "not_between") {
+                return !condition.start || !condition.end
+            }
+
+            return !condition.value
+        })
 
         if (hasInvalidCondition) {
             alert("Please complete all conditions.")
@@ -244,28 +321,49 @@ export function RuleModal({
         setLoading(true)
 
         try {
-            const leafConditions: ConditionLeafNode[] = formData.conditions.map(
-                (condition) => ({
-                    device_id: condition.sensor_id,
-                    metric: condition.metric.trim(),
+            const builtConditions: ConditionNode[] = formData.conditions.map((condition) => {
+                if (condition.type === "sensor") {
+                    const sensorCondition: SensorConditionNode = {
+                        type: "sensor",
+                        device_id: condition.sensor_id,
+                        metric: condition.metric.trim(),
+                        operator: condition.operator,
+                        value: Number(condition.value),
+                    }
+                    return sensorCondition
+                }
+
+                if (condition.operator === "between" || condition.operator === "not_between") {
+                    const timeCondition: TimeConditionNode = {
+                        type: "time",
+                        operator: condition.operator,
+                        start: condition.start,
+                        end: condition.end,
+                    }
+                    return timeCondition
+                }
+
+                const timeCondition: TimeConditionNode = {
+                    type: "time",
                     operator: condition.operator,
                     value: condition.value,
-                }),
-            )
+                }
+                return timeCondition
+            })
 
             const conditionsPayload: ConditionNode =
-                leafConditions.length === 1
-                    ? leafConditions[0]
+                builtConditions.length === 1
+                    ? builtConditions[0]
                     : {
                         operator: formData.logicalOperator,
-                        conditions: leafConditions,
+                        conditions: builtConditions,
                     }
 
             const payload = {
                 name: trimmedName,
                 device_group: groupId,
                 action: formData.action,
-                action_target: formData.action_target,
+                action_target: String(groupId),
                 is_enabled: isEditMode ? (rule?.is_enabled ?? true) : true,
                 conditions: conditionsPayload,
             }
@@ -367,59 +465,136 @@ export function RuleModal({
 
                                     <select
                                         className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
-                                        value={condition.sensor_id}
-                                        onChange={(e) =>
-                                            updateCondition(index, { sensor_id: e.target.value })
-                                        }
-                                    >
-                                        <option value="">Select sensor...</option>
+                                        value={condition.type}
+                                        onChange={(e) => {
+                                            const nextType = e.target.value as "sensor" | "time"
 
-                                        {sensors.map((sensor) => (
-                                            <option key={sensor.id} value={sensor.id}>
-                                                {sensor.hardware_id || sensor.id} ({sensor.sensor_kind || sensor.type})
-                                            </option>
-                                        ))}
+                                            updateCondition(
+                                                index,
+                                                nextType === "sensor"
+                                                    ? defaultSensorCondition()
+                                                    : defaultTimeCondition(),
+                                            )
+                                        }}
+                                    >
+                                        <option value="sensor">Sensor</option>
+                                        <option value="time">Time</option>
                                     </select>
 
-                                    <div className="flex gap-2">
-                                        <input
-                                            className="flex-1 p-2 border border-gray-300 rounded-xl text-sm font-mono"
-                                            value={condition.metric}
-                                            onChange={(e) =>
-                                                updateCondition(index, { metric: e.target.value })
-                                            }
-                                            placeholder="Metric"
-                                        />
+                                    {condition.type === "sensor" ? (
+                                        <>
+                                            <select
+                                                className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
+                                                value={condition.sensor_id}
+                                                onChange={(e) => handleSensorChange(index, e.target.value)}
+                                            >
+                                                <option value="">Select sensor...</option>
 
-                                        <select
-                                            className="w-24 p-2 border border-gray-300 rounded-xl text-sm font-bold bg-white"
-                                            value={condition.operator}
-                                            onChange={(e) =>
-                                                updateCondition(index, {
-                                                    operator:
-                                                        e.target.value as ConditionComparisonOperator,
-                                                })
-                                            }
-                                        >
-                                            <option value=">">&gt;</option>
-                                            <option value="<">&lt;</option>
-                                            <option value="==">==</option>
-                                            <option value="!=">!=</option>
-                                            <option value=">=">&gt;=</option>
-                                            <option value="<=">&lt;=</option>
-                                        </select>
+                                                {sensors.map((sensor) => (
+                                                    <option key={sensor.id} value={sensor.id}>
+                                                        {sensor.hardware_id || sensor.id}
+                                                    </option>
+                                                ))}
+                                            </select>
 
-                                        <input
-                                            type="number"
-                                            className="w-28 p-2 border border-gray-300 rounded-xl text-sm font-bold"
-                                            value={condition.value}
-                                            onChange={(e) =>
-                                                updateCondition(index, {
-                                                    value: Number(e.target.value),
-                                                })
-                                            }
-                                        />
-                                    </div>
+                                            <div className="flex gap-2">
+                                                <input
+                                                    className="flex-1 p-2 border border-gray-200 bg-gray-50 rounded-xl text-sm font-mono text-gray-600 cursor-not-allowed"
+                                                    value={condition.metric}
+                                                    readOnly
+                                                    disabled
+                                                    placeholder="Metric"
+                                                />
+
+                                                <select
+                                                    className="w-24 p-2 border border-gray-300 rounded-xl text-sm font-bold bg-white"
+                                                    value={condition.operator}
+                                                    onChange={(e) =>
+                                                        updateSensorCondition(index, {
+                                                            operator: e.target.value as ConditionComparisonOperator,
+                                                        })
+                                                    }
+                                                >
+                                                    <option value=">">&gt;</option>
+                                                    <option value="<">&lt;</option>
+                                                    <option value="==">==</option>
+                                                    <option value="!=">!=</option>
+                                                    <option value=">=">&gt;=</option>
+                                                    <option value="<=">&lt;=</option>
+                                                </select>
+
+                                                <input
+                                                    type="number"
+                                                    className="flex-1 p-2 border border-gray-300 rounded-xl text-sm font-bold"
+                                                    value={condition.value}
+                                                    placeholder="0"
+                                                    onChange={(e) =>
+                                                        updateSensorCondition(index, {
+                                                            value: e.target.value === "" ? "" : Number(e.target.value),
+                                                        })
+                                                    }
+                                                />
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <select
+                                                className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
+                                                value={condition.operator}
+                                                onChange={(e) =>
+                                                    updateTimeCondition(index, {
+                                                        operator: e.target.value as TimeConditionOperator,
+                                                    })
+                                                }
+                                            >
+                                                <option value=">">&gt;</option>
+                                                <option value="<">&lt;</option>
+                                                <option value="==">==</option>
+                                                <option value="!=">!=</option>
+                                                <option value=">=">&gt;=</option>
+                                                <option value="<=">&lt;=</option>
+                                                <option value="between">between</option>
+                                                <option value="not_between">not between</option>
+                                            </select>
+
+                                            {condition.operator === "between" ||
+                                            condition.operator === "not_between" ? (
+                                                <div className="flex gap-2">
+                                                    <input
+                                                        type="time"
+                                                        className="flex-1 p-2 border border-gray-300 rounded-xl text-sm"
+                                                        value={condition.start}
+                                                        onChange={(e) =>
+                                                            updateTimeCondition(index, {
+                                                                start: e.target.value,
+                                                            })
+                                                        }
+                                                    />
+                                                    <input
+                                                        type="time"
+                                                        className="flex-1 p-2 border border-gray-300 rounded-xl text-sm"
+                                                        value={condition.end}
+                                                        onChange={(e) =>
+                                                            updateTimeCondition(index, {
+                                                                end: e.target.value,
+                                                            })
+                                                        }
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <input
+                                                    type="time"
+                                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                                    value={condition.value}
+                                                    onChange={(e) =>
+                                                        updateTimeCondition(index, {
+                                                            value: e.target.value,
+                                                        })
+                                                    }
+                                                />
+                                            )}
+                                        </>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -436,43 +611,22 @@ export function RuleModal({
 
                     <div className="pt-2">
                         <label className="block text-[10px] font-bold text-gray-400 uppercase mb-2 text-center">
-                            Then perform action
+                            Action
                         </label>
 
-                        <div className="flex gap-2">
-                            <select
-                                className="flex-1 p-2.5 border border-gray-300 rounded-xl text-sm font-bold text-indigo-700 bg-white"
-                                value={formData.action}
-                                onChange={(e) =>
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        action: e.target.value as "start" | "end",
-                                    }))
-                                }
-                            >
-                                <option value="start">TURN ON</option>
-                                <option value="end">TURN OFF</option>
-                            </select>
-
-                            <select
-                                className="flex-[1.5] p-2.5 border border-gray-300 rounded-xl text-sm bg-white outline-none focus:ring-2 focus:ring-indigo-500"
-                                value={formData.action_target}
-                                onChange={(e) =>
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        action_target: e.target.value,
-                                    }))
-                                }
-                            >
-                                <option value="">Select target device...</option>
-
-                                {targets.map((target) => (
-                                    <option key={target.id} value={target.id}>
-                                        {target.hardware_id || target.id} ({target.type})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
+                        <select
+                            className="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold text-indigo-700 bg-white"
+                            value={formData.action}
+                            onChange={(e) =>
+                                setFormData((prev) => ({
+                                    ...prev,
+                                    action: e.target.value as "start" | "end",
+                                }))
+                            }
+                        >
+                            <option value="start">TURN ON</option>
+                            <option value="end">TURN OFF</option>
+                        </select>
                     </div>
                 </div>
 

@@ -35,6 +35,10 @@ export default function LoginPage() {
             localStorage.setItem("vh_logged_in", "1")
             localStorage.setItem("vh_user_email", email)
 
+            if (res.id) {
+                localStorage.setItem("userId", String(res.id))
+            }
+
             router.push("/dashboard")
         } catch (err: any) {
             if (err instanceof ApiError) {

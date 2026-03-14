@@ -28,6 +28,14 @@ function formatCondition(node: ConditionNode | null | undefined): string {
         return `(${children.join(` ${operator} `)})`
     }
 
+    if ("type" in node && node.type === "time") {
+        if (node.operator === "between" || node.operator === "not_between") {
+            return `time ${node.operator} ${node.start ?? "?"} - ${node.end ?? "?"}`
+        }
+
+        return `time ${node.operator ?? "?"} ${node.value ?? "?"}`
+    }
+
     if ("device_id" in node) {
         const deviceId = node.device_id ?? "?"
         const metric = node.metric ?? "?"
