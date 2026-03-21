@@ -13,39 +13,102 @@ interface AutomationPanelProps {
     onDelete: (rule: DjangoConditionRule) => void
 }
 
+function formatDateTime(value: string | null | undefined): string {
+    if (!value) return "?"
+
+    const parsed = new Date(value)
+    if (Number.isNaN(parsed.getTime())) return value
+
+    return parsed.toLocaleString()
+}
+
+function formatUnit(unit: unknown, count: number): string {
+    const safeUnit = typeof unit === "string" ? unit : "unit"
+    if (count === 1) return safeUnit
+    return safeUnit.endsWith("s") ? safeUnit : `${safeUnit}s`
+}
+
+function formatValue(value: unknown): string {
+    if (value === null || value === undefined || value === "") return "?"
+    return String(value)
+}
+
+function timeOperatorLabel(operator: unknown): string {
+    switch (operator) {
+        case ">":
+            return "after"
+        case ">=":
+            return "at or after"
+        case "<":
+            return "before"
+        case "<=":
+            return "at or before"
+        case "==":
+            return "equals"
+        case "!=":
+            return "not equal to"
+        default:
+            return String(operator ?? "?")
+    }
+}
+
 function formatCondition(node: ConditionNode | null | undefined): string {
     if (!node || typeof node !== "object") {
         return "Unknown condition"
     }
 
     if ("conditions" in node && Array.isArray(node.conditions)) {
-        const operator = String(node.operator || "and").toUpperCase()
+        const operator = node.operator === "or" ? "OR" : "AND"
         const children = node.conditions
             .map((child) => formatCondition(child))
             .filter(Boolean)
 
         if (!children.length) return "No conditions"
-        return `(${children.join(` ${operator} `)})`
+        return children.map((child) => `(${child})`).join(` ${operator} `)
     }
 
     if ("type" in node && node.type === "time") {
         if (node.operator === "between" || node.operator === "not_between") {
-            return `time ${node.operator} ${node.start ?? "?"} - ${node.end ?? "?"}`
+            if (node.operator === "between") {
+                return `Time is between ${node.start ?? "?"} and ${node.end ?? "?"}`
+            }
+            return `Time is outside ${node.start ?? "?"} and ${node.end ?? "?"}`
         }
 
-        return `time ${node.operator ?? "?"} ${node.value ?? "?"}`
+        return `Time is ${timeOperatorLabel(node.operator)} ${node.value ?? "?"}`
+    }
+
+    if ("type" in node && node.type === "schedule") {
+        const intervalValueRaw = Number(node.interval_value)
+        const intervalValue = Number.isFinite(intervalValueRaw) ? intervalValueRaw : 1
+        const windowSeconds = Number(node.window_seconds ?? 300)
+        const windowValue = Number.isFinite(windowSeconds) ? windowSeconds : 300
+
+        return `Schedule starts ${formatDateTime(node.anchor)}, repeats every ${intervalValue} ${formatUnit(node.interval_unit, intervalValue)}, active for ${windowValue}s`
     }
 
     if ("device_id" in node) {
         const deviceId = node.device_id ?? "?"
         const metric = node.metric ?? "?"
         const operator = node.operator ?? "?"
-        const value = node.value ?? "?"
+        const value = formatValue(node.value)
 
-        return `${deviceId} • ${metric} ${operator} ${value}`
+        return `Sensor ${deviceId}: ${metric} ${operator} ${value}`
     }
 
     return "Unknown condition"
+}
+
+function getRuleTargets(rule: DjangoConditionRule): string[] {
+    if (Array.isArray(rule.action_target_array) && rule.action_target_array.length > 0) {
+        return rule.action_target_array
+    }
+
+    if (typeof rule.action_target === "string" && rule.action_target.trim().length > 0) {
+        return [rule.action_target]
+    }
+
+    return []
 }
 
 export function AutomationPanel({
@@ -68,11 +131,14 @@ export function AutomationPanel({
 
     return (
         <div className="grid grid-cols-1 gap-3">
-            {rules.map((rule) => (
-                <div
-                    key={rule.id}
-                    className="border border-gray-200 rounded-lg p-3 bg-white shadow-sm hover:border-indigo-300 transition-colors"
-                >
+            {rules.map((rule) => {
+                const targets = getRuleTargets(rule)
+
+                return (
+                    <div
+                        key={rule.id}
+                        className="border border-gray-200 rounded-lg p-3 bg-white shadow-sm hover:border-indigo-300 transition-colors"
+                    >
                     <div className="flex justify-between items-start mb-3 gap-3">
                         <div className="flex items-center gap-2 min-w-0">
                             <div
@@ -137,16 +203,16 @@ export function AutomationPanel({
                             <span className="font-medium text-gray-500 w-16 shrink-0">
                                 Action:
                             </span>
-                            <span className="flex items-center gap-1 flex-wrap">
+                            <span className="flex items-center gap-1 flex-wrap text-gray-800">
                                 {rule.action === "start" ? (
                                     <Play size={10} className="text-green-600" />
                                 ) : (
                                     <StopCircle size={10} className="text-red-600" />
                                 )}
-                                <b className="uppercase">{rule.action}</b>
-                                <span>on</span>
+                                <b>{rule.action === "start" ? "Turn ON" : "Turn OFF"}</b>
+                                <span>targets:</span>
                                 <code className="bg-gray-100 px-1 rounded">
-                                    {rule.action_target}
+                                    {targets.length > 0 ? targets.join(", ") : "No targets"}
                                 </code>
                             </span>
                         </div>
@@ -162,7 +228,8 @@ export function AutomationPanel({
                         )}
                     </div>
                 </div>
-            ))}
+                )
+            })}
         </div>
     )
 }

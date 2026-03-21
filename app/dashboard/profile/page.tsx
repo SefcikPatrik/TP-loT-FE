@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { Menu, X, Save } from "lucide-react"
 import { SidebarNav } from "@/components/sidebar-nav"
-import { getUser, updateUser, type DjangoUser } from "@/lib/api/api"
+import { getCurrentUser, getUser, updateCurrentUser, updateUser, type DjangoUser } from "@/lib/api/api"
 
 
 export default function ProfilePage() {
@@ -22,11 +22,18 @@ export default function ProfilePage() {
                 setError(null)
 
                 const storedUserId = localStorage.getItem("userId")
-                if (storedUserId) {
-                    const user = await getUser(Number(storedUserId))
-                    setProfile(user)
+                if (!storedUserId) {
+                    setError("User ID not found. Please log in again.")
+                    return
                 }
 
+                try {
+                    const user = await getCurrentUser(storedUserId)
+                    setProfile(user)
+                } catch {
+                    const fallbackUser = await getUser(Number(storedUserId))
+                    setProfile(fallbackUser)
+                }
             } catch (err) {
                 console.error("Failed to load user profile", err)
                 setError("Failed to load user profile.")
@@ -46,11 +53,18 @@ export default function ProfilePage() {
             setError(null)
             setSaved(false)
 
-            const updated = await updateUser(profile.id, {
+            const payload = {
                 name: profile.name.trim(),
                 email: profile.email.trim(),
                 timezone: profile.timezone.trim(),
-            })
+            }
+
+            let updated: DjangoUser
+            try {
+                updated = await updateCurrentUser(payload)
+            } catch {
+                updated = await updateUser(profile.id, payload)
+            }
 
             setProfile(updated)
             setSaved(true)

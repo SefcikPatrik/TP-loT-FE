@@ -38,6 +38,24 @@ function buildUrl(path: string, query?: Query): string {
     return url.toString()
 }
 
+function getStoredUserId(): string | null {
+    if (typeof window === "undefined") return null
+
+    const userId = window.localStorage.getItem("userId")
+    if (!userId) return null
+
+    const trimmed = userId.trim()
+    return trimmed.length > 0 ? trimmed : null
+}
+
+function makeCurrentUserHeaders(userId?: number | string): HeadersInit {
+    const resolvedUserId =
+        userId !== undefined ? String(userId).trim() : getStoredUserId()
+
+    if (!resolvedUserId) return {}
+    return { "X-User-Id": resolvedUserId }
+}
+
 export async function apiFetch<T>(
     path: string,
     options: {
@@ -113,6 +131,12 @@ export function getUsers() {
 
 export function getUser(id: number) {
     return apiFetch<DjangoUser>(`/users/${id}/`)
+}
+
+export function getCurrentUser(userId?: number | string) {
+    return apiFetch<DjangoUser>("/users/me/", {
+        headers: makeCurrentUserHeaders(userId),
+    })
 }
 
 export interface RegisterPayload {
@@ -398,6 +422,16 @@ export interface TimeConditionNode {
     end?: string
 }
 
+export type ScheduleIntervalUnit = "hours" | "days" | "weeks"
+
+export interface ScheduleConditionNode {
+    type: "schedule"
+    anchor: string
+    interval_unit: ScheduleIntervalUnit
+    interval_value: number
+    window_seconds?: number
+}
+
 export interface ConditionGroupNode {
     operator: ConditionLogicalOperator
     conditions: ConditionNode[]
@@ -406,6 +440,7 @@ export interface ConditionGroupNode {
 export type ConditionNode =
     | SensorConditionNode
     | TimeConditionNode
+    | ScheduleConditionNode
     | ConditionGroupNode
 
 export interface DjangoConditionRule {
@@ -415,6 +450,7 @@ export interface DjangoConditionRule {
     created_by?: number | null
     action: "start" | "end"
     action_target: string
+    action_target_array?: string[]
     conditions: ConditionNode
     is_enabled: boolean
     last_result: boolean | null
@@ -428,6 +464,7 @@ export interface CreateConditionRulePayload {
     device_group: number
     action: "start" | "end"
     action_target: string
+    action_target_array?: string[]
     conditions: ConditionNode
     is_enabled?: boolean
 }
@@ -482,6 +519,14 @@ export function updateUser(id: number, payload: UpdateUserPayload) {
     return apiFetch<DjangoUser>(`/users/${id}/`, {
         method: "PATCH",
         body: payload,
+    })
+}
+
+export function updateCurrentUser(payload: UpdateUserPayload, userId?: number | string) {
+    return apiFetch<DjangoUser>("/users/me/", {
+        method: "PATCH",
+        body: payload,
+        headers: makeCurrentUserHeaders(userId),
     })
 }
 
