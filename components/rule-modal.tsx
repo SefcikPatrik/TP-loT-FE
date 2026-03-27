@@ -7,6 +7,7 @@ import {
     DjangoConditionRule,
     createConditionRule,
     updateConditionRule,
+    type ConditionGroupNode,
     type ConditionNode,
     type SensorConditionNode,
     type TimeConditionNode,
@@ -56,12 +57,20 @@ type RuleConditionForm =
     | TimeRuleConditionForm
     | ScheduleRuleConditionForm
 
+type RuleConditionGroupForm = {
+    nodeType: "group"
+    operator: ConditionLogicalOperator
+    conditions: RuleConditionTreeNode[]
+}
+
+type RuleConditionTreeNode = RuleConditionGroupForm | RuleConditionForm
+type ConditionEditorType = RuleConditionForm["type"]
+
 type RuleFormData = {
     name: string
     action: "start" | "end"
     actionTargetArray: string[]
-    logicalOperator: ConditionLogicalOperator
-    conditions: RuleConditionForm[]
+    conditionTree: RuleConditionGroupForm
 }
 
 const defaultSensorCondition = (): SensorRuleConditionForm => ({
@@ -88,12 +97,23 @@ const defaultScheduleCondition = (): ScheduleRuleConditionForm => ({
     window_seconds: 300,
 })
 
+const defaultConditionByType = (type: ConditionEditorType): RuleConditionForm => {
+    if (type === "sensor") return defaultSensorCondition()
+    if (type === "time") return defaultTimeCondition()
+    return defaultScheduleCondition()
+}
+
+const defaultConditionTree = (): RuleConditionGroupForm => ({
+    nodeType: "group",
+    operator: "and",
+    conditions: [defaultSensorCondition()],
+})
+
 const defaultFormData: RuleFormData = {
     name: "",
     action: "start",
     actionTargetArray: [],
-    logicalOperator: "and",
-    conditions: [defaultSensorCondition()],
+    conditionTree: defaultConditionTree(),
 }
 
 function toDateTimeLocalValue(value: string | null | undefined): string {
@@ -118,74 +138,234 @@ function toIsoUtc(value: string): string {
     return parsed.toISOString()
 }
 
-function flattenConditions(node: ConditionNode | null | undefined): RuleConditionForm[] {
-    if (!node || typeof node !== "object") return []
-
-    if ("conditions" in node && Array.isArray(node.conditions)) {
-        return node.conditions.flatMap((child) => flattenConditions(child))
-    }
-
-    if ("type" in node && node.type === "time") {
-        return [
-            {
-                type: "time",
-                operator: node.operator,
-                value: node.value ?? "",
-                start: node.start ?? "",
-                end: node.end ?? "",
-            },
-        ]
-    }
-
-    if ("type" in node && node.type === "schedule") {
-        return [
-            {
-                type: "schedule",
-                anchor: toDateTimeLocalValue(node.anchor),
-                interval_unit: node.interval_unit ?? "hours",
-                interval_value:
-                    typeof node.interval_value === "number" ? node.interval_value : "",
-                window_seconds:
-                    typeof node.window_seconds === "number"
-                        ? node.window_seconds
-                        : 300,
-            },
-        ]
-    }
-
-    if ("device_id" in node) {
-        return [
-            {
-                type: "sensor",
-                sensor_id: node.device_id ?? "",
-                metric: node.metric ?? "",
-                operator: node.operator,
-                value:
-                    typeof node.value === "number"
-                        ? node.value
-                        : node.value === undefined || node.value === null || node.value === ""
-                            ? ""
-                            : Number(node.value),
-            },
-        ]
-    }
-
-    return []
-}
-
-function extractLogicalOperator(
+function isApiConditionGroupNode(
     node: ConditionNode | null | undefined,
-): ConditionLogicalOperator {
+): node is ConditionGroupNode {
     if (
         node &&
         typeof node === "object" &&
         "conditions" in node &&
         Array.isArray(node.conditions)
     ) {
-        return node.operator ?? "and"
+        return true
     }
 
-    return "and"
+    return false
+}
+
+function isTreeGroupNode(node: RuleConditionTreeNode): node is RuleConditionGroupForm {
+    return "nodeType" in node && node.nodeType === "group"
+}
+
+function toFormConditionNode(node: ConditionNode | null | undefined): RuleConditionTreeNode {
+    if (!node || typeof node !== "object") return defaultSensorCondition()
+
+    if (isApiConditionGroupNode(node)) {
+        const children = node.conditions.map((child) => toFormConditionNode(child))
+        return {
+            nodeType: "group",
+            operator: node.operator ?? "and",
+            conditions: children.length > 0 ? children : [defaultSensorCondition()],
+        }
+    }
+
+    if ("type" in node && node.type === "time") {
+        return {
+            type: "time",
+            operator: node.operator,
+            value: node.value ?? "",
+            start: node.start ?? "",
+            end: node.end ?? "",
+        }
+    }
+
+    if ("type" in node && node.type === "schedule") {
+        return {
+            type: "schedule",
+            anchor: toDateTimeLocalValue(node.anchor),
+            interval_unit: node.interval_unit ?? "hours",
+            interval_value:
+                typeof node.interval_value === "number" ? node.interval_value : "",
+            window_seconds:
+                typeof node.window_seconds === "number" ? node.window_seconds : 300,
+        }
+    }
+
+    if ("device_id" in node) {
+        return {
+            type: "sensor",
+            sensor_id: node.device_id ?? "",
+            metric: node.metric ?? "",
+            operator: node.operator,
+            value:
+                typeof node.value === "number"
+                    ? node.value
+                    : node.value === undefined || node.value === null || node.value === ""
+                        ? ""
+                        : Number(node.value),
+        }
+    }
+
+    return defaultSensorCondition()
+}
+
+function ensureRootConditionTree(node: ConditionNode | null | undefined): RuleConditionGroupForm {
+    const formNode = toFormConditionNode(node)
+    if (isTreeGroupNode(formNode)) {
+        return {
+            ...formNode,
+            conditions:
+                formNode.conditions.length > 0
+                    ? formNode.conditions
+                    : [defaultSensorCondition()],
+        }
+    }
+
+    return {
+        nodeType: "group",
+        operator: "and",
+        conditions: [formNode],
+    }
+}
+
+function buildApiConditionNode(
+    node: RuleConditionTreeNode,
+    collapseSingleGroup = false,
+): ConditionNode {
+    if (isTreeGroupNode(node)) {
+        const builtChildren = node.conditions.map((child) =>
+            buildApiConditionNode(child, false),
+        )
+
+        if (collapseSingleGroup && builtChildren.length === 1) {
+            return builtChildren[0]
+        }
+
+        return {
+            operator: node.operator,
+            conditions: builtChildren,
+        }
+    }
+
+    if (node.type === "sensor") {
+        const sensorCondition: SensorConditionNode = {
+            type: "sensor",
+            device_id: node.sensor_id,
+            metric: node.metric.trim(),
+            operator: node.operator,
+            value: Number(node.value),
+        }
+        return sensorCondition
+    }
+
+    if (node.type === "schedule") {
+        const scheduleCondition: ScheduleConditionNode = {
+            type: "schedule",
+            anchor: toIsoUtc(node.anchor),
+            interval_unit: node.interval_unit,
+            interval_value: Number(node.interval_value),
+            window_seconds: node.window_seconds === "" ? 300 : Number(node.window_seconds),
+        }
+        return scheduleCondition
+    }
+
+    if (node.operator === "between" || node.operator === "not_between") {
+        const timeCondition: TimeConditionNode = {
+            type: "time",
+            operator: node.operator,
+            start: node.start,
+            end: node.end,
+        }
+        return timeCondition
+    }
+
+    const timeCondition: TimeConditionNode = {
+        type: "time",
+        operator: node.operator,
+        value: node.value,
+    }
+    return timeCondition
+}
+
+function hasInvalidConditionNode(node: RuleConditionTreeNode): boolean {
+    if (isTreeGroupNode(node)) {
+        return (
+            node.conditions.length === 0 ||
+            node.conditions.some((child) => hasInvalidConditionNode(child))
+        )
+    }
+
+    if (node.type === "sensor") {
+        return !node.sensor_id || !node.metric.trim() || node.value === ""
+    }
+
+    if (node.type === "schedule") {
+        const intervalValue =
+            node.interval_value === "" ? NaN : Number(node.interval_value)
+        const windowSeconds =
+            node.window_seconds === "" ? NaN : Number(node.window_seconds)
+
+        return (
+            !node.anchor ||
+            !Number.isFinite(intervalValue) ||
+            intervalValue <= 0 ||
+            !Number.isFinite(windowSeconds) ||
+            windowSeconds < 0
+        )
+    }
+
+    if (node.operator === "between" || node.operator === "not_between") {
+        return !node.start || !node.end
+    }
+
+    return !node.value
+}
+
+function updateTreeNode(
+    root: RuleConditionGroupForm,
+    path: number[],
+    updater: (node: RuleConditionTreeNode) => RuleConditionTreeNode,
+): RuleConditionGroupForm {
+    const updateRecursive = (
+        node: RuleConditionTreeNode,
+        currentPath: number[],
+    ): RuleConditionTreeNode => {
+        if (currentPath.length === 0) return updater(node)
+        if (!isTreeGroupNode(node)) return node
+
+        const [head, ...rest] = currentPath
+        if (head < 0 || head >= node.conditions.length) return node
+
+        return {
+            ...node,
+            conditions: node.conditions.map((child, index) =>
+                index === head ? updateRecursive(child, rest) : child,
+            ),
+        }
+    }
+
+    const updated = updateRecursive(root, path)
+    return isTreeGroupNode(updated) ? updated : root
+}
+
+function removeTreeNode(root: RuleConditionGroupForm, path: number[]): RuleConditionGroupForm {
+    if (path.length === 0) return root
+
+    const parentPath = path.slice(0, -1)
+    const targetIndex = path[path.length - 1]
+
+    return updateTreeNode(root, parentPath, (node) => {
+        if (!isTreeGroupNode(node)) return node
+
+        const nextConditions = node.conditions.filter((_, index) => index !== targetIndex)
+        return {
+            ...node,
+            conditions:
+                nextConditions.length > 0
+                    ? nextConditions
+                    : [defaultSensorCondition()],
+        }
+    })
 }
 
 function getApiErrorMessage(err: any): string {
@@ -265,8 +445,6 @@ export function RuleModal({
         if (!isOpen) return
 
         if (rule) {
-            const extractedConditions = flattenConditions(rule.conditions)
-            const logicalOperator = extractLogicalOperator(rule.conditions)
             const ruleTargets =
                 (rule.action_target_array ?? []).filter((id) => nonSensorIds.has(id))
             const fallbackRuleTarget =
@@ -284,11 +462,7 @@ export function RuleModal({
                         : fallbackRuleTarget.length > 0
                             ? fallbackRuleTarget
                             : defaultActionTargets,
-                logicalOperator,
-                conditions:
-                    extractedConditions.length > 0
-                        ? extractedConditions
-                        : [defaultSensorCondition()],
+                conditionTree: ensureRootConditionTree(rule.conditions),
             })
             return
         }
@@ -296,6 +470,7 @@ export function RuleModal({
         setFormData({
             ...defaultFormData,
             actionTargetArray: defaultActionTargets,
+            conditionTree: defaultConditionTree(),
         })
     }, [isOpen, rule, defaultActionTargets, nonSensorIds])
 
@@ -304,73 +479,97 @@ export function RuleModal({
         setFormData({
             ...defaultFormData,
             actionTargetArray: defaultActionTargets,
+            conditionTree: defaultConditionTree(),
         })
         onClose()
     }
 
-    const updateCondition = (index: number, nextCondition: RuleConditionForm) => {
-        setFormData((prev) => ({
-            ...prev,
-            conditions: prev.conditions.map((condition, i) =>
-                i === index ? nextCondition : condition,
-            ),
-        }))
-    }
-
-    const updateSensorCondition = (
-        index: number,
-        patch: Partial<SensorRuleConditionForm>,
+    const updateConditionTree = (
+        updater: (tree: RuleConditionGroupForm) => RuleConditionGroupForm,
     ) => {
         setFormData((prev) => ({
             ...prev,
-            conditions: prev.conditions.map((condition, i) => {
-                if (i !== index || condition.type !== "sensor") return condition
-                return { ...condition, ...patch }
-            }),
+            conditionTree: updater(prev.conditionTree),
         }))
     }
 
-    const updateTimeCondition = (
-        index: number,
-        patch: Partial<TimeRuleConditionForm>,
+    const updateNodeAtPath = (
+        path: number[],
+        updater: (node: RuleConditionTreeNode) => RuleConditionTreeNode,
     ) => {
-        setFormData((prev) => ({
-            ...prev,
-            conditions: prev.conditions.map((condition, i) => {
-                if (i !== index || condition.type !== "time") return condition
-                return { ...condition, ...patch }
-            }),
-        }))
+        updateConditionTree((tree) => updateTreeNode(tree, path, updater))
     }
 
-    const addCondition = () => {
-        setFormData((prev) => ({
-            ...prev,
-            conditions: [...prev.conditions, defaultSensorCondition()],
-        }))
+    const removeNodeAtPath = (path: number[]) => {
+        updateConditionTree((tree) => removeTreeNode(tree, path))
     }
 
-    const removeCondition = (index: number) => {
-        setFormData((prev) => {
-            if (prev.conditions.length === 1) {
-                return {
-                    ...prev,
-                    conditions: [defaultSensorCondition()],
-                }
-            }
-
+    const addConditionToGroup = (groupPath: number[], type: ConditionEditorType = "sensor") => {
+        updateNodeAtPath(groupPath, (node) => {
+            if (!isTreeGroupNode(node)) return node
             return {
-                ...prev,
-                conditions: prev.conditions.filter((_, i) => i !== index),
+                ...node,
+                conditions: [...node.conditions, defaultConditionByType(type)],
             }
         })
     }
 
-    const handleSensorChange = (index: number, sensorId: string) => {
+    const addGroupToGroup = (groupPath: number[]) => {
+        updateNodeAtPath(groupPath, (node) => {
+            if (!isTreeGroupNode(node)) return node
+            return {
+                ...node,
+                conditions: [
+                    ...node.conditions,
+                    {
+                        nodeType: "group",
+                        operator: "and",
+                        conditions: [defaultSensorCondition()],
+                    },
+                ],
+            }
+        })
+    }
+
+    const replaceConditionType = (path: number[], nextType: ConditionEditorType) => {
+        updateNodeAtPath(path, () => defaultConditionByType(nextType))
+    }
+
+    const updateSensorCondition = (
+        path: number[],
+        patch: Partial<SensorRuleConditionForm>,
+    ) => {
+        updateNodeAtPath(path, (node) => {
+            if (isTreeGroupNode(node) || node.type !== "sensor") return node
+            return { ...node, ...patch }
+        })
+    }
+
+    const updateTimeCondition = (
+        path: number[],
+        patch: Partial<TimeRuleConditionForm>,
+    ) => {
+        updateNodeAtPath(path, (node) => {
+            if (isTreeGroupNode(node) || node.type !== "time") return node
+            return { ...node, ...patch }
+        })
+    }
+
+    const updateScheduleCondition = (
+        path: number[],
+        patch: Partial<ScheduleRuleConditionForm>,
+    ) => {
+        updateNodeAtPath(path, (node) => {
+            if (isTreeGroupNode(node) || node.type !== "schedule") return node
+            return { ...node, ...patch }
+        })
+    }
+
+    const handleSensorChange = (path: number[], sensorId: string) => {
         const sensor = sensorsById.get(sensorId)
         const nextMetric = sensor?.sensor_kind?.trim() || ""
 
-        updateSensorCondition(index, {
+        updateSensorCondition(path, {
             sensor_id: sensorId,
             metric: nextMetric,
         })
@@ -401,40 +600,7 @@ export function RuleModal({
             return
         }
 
-        const hasInvalidCondition = formData.conditions.some((condition) => {
-            if (condition.type === "sensor") {
-                return (
-                    !condition.sensor_id ||
-                    !condition.metric.trim() ||
-                    condition.value === ""
-                )
-            }
-
-            if (condition.type === "schedule") {
-                const intervalValue =
-                    condition.interval_value === ""
-                        ? NaN
-                        : Number(condition.interval_value)
-                const windowSeconds =
-                    condition.window_seconds === ""
-                        ? NaN
-                        : Number(condition.window_seconds)
-
-                return (
-                    !condition.anchor ||
-                    !Number.isFinite(intervalValue) ||
-                    intervalValue <= 0 ||
-                    !Number.isFinite(windowSeconds) ||
-                    windowSeconds < 0
-                )
-            }
-
-            if (condition.operator === "between" || condition.operator === "not_between") {
-                return !condition.start || !condition.end
-            }
-
-            return !condition.value
-        })
+        const hasInvalidCondition = hasInvalidConditionNode(formData.conditionTree)
 
         if (hasInvalidCondition) {
             alert("Please complete all conditions.")
@@ -455,57 +621,7 @@ export function RuleModal({
         setLoading(true)
 
         try {
-            const builtConditions: ConditionNode[] = formData.conditions.map((condition) => {
-                if (condition.type === "sensor") {
-                    const sensorCondition: SensorConditionNode = {
-                        type: "sensor",
-                        device_id: condition.sensor_id,
-                        metric: condition.metric.trim(),
-                        operator: condition.operator,
-                        value: Number(condition.value),
-                    }
-                    return sensorCondition
-                }
-
-                if (condition.type === "schedule") {
-                    const scheduleCondition: ScheduleConditionNode = {
-                        type: "schedule",
-                        anchor: toIsoUtc(condition.anchor),
-                        interval_unit: condition.interval_unit,
-                        interval_value: Number(condition.interval_value),
-                        window_seconds:
-                            condition.window_seconds === ""
-                                ? 300
-                                : Number(condition.window_seconds),
-                    }
-                    return scheduleCondition
-                }
-
-                if (condition.operator === "between" || condition.operator === "not_between") {
-                    const timeCondition: TimeConditionNode = {
-                        type: "time",
-                        operator: condition.operator,
-                        start: condition.start,
-                        end: condition.end,
-                    }
-                    return timeCondition
-                }
-
-                const timeCondition: TimeConditionNode = {
-                    type: "time",
-                    operator: condition.operator,
-                    value: condition.value,
-                }
-                return timeCondition
-            })
-
-            const conditionsPayload: ConditionNode =
-                builtConditions.length === 1
-                    ? builtConditions[0]
-                    : {
-                        operator: formData.logicalOperator,
-                        conditions: builtConditions,
-                    }
+            const conditionsPayload = buildApiConditionNode(formData.conditionTree, true)
 
             const payload = {
                 action_target_array: formData.actionTargetArray,
@@ -531,6 +647,373 @@ export function RuleModal({
         } finally {
             setLoading(false)
         }
+    }
+
+    const renderConditionLeaf = (node: RuleConditionForm, path: number[]) => {
+        const pathLabel = path.map((idx) => idx + 1).join(".")
+
+        return (
+            <div className="rounded-xl border border-indigo-100 bg-white p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-gray-500">
+                        Condition {pathLabel}
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => removeNodeAtPath(path)}
+                        className="p-1.5 rounded-md hover:bg-red-50 text-red-600 transition-colors"
+                        title="Remove condition"
+                    >
+                        <Trash2 size={14} />
+                    </button>
+                </div>
+
+                <div>
+                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                        Condition type
+                    </label>
+                    <select
+                        className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
+                        value={node.type}
+                        onChange={(e) =>
+                            replaceConditionType(path, e.target.value as ConditionEditorType)
+                        }
+                    >
+                        <option value="sensor">Sensor</option>
+                        <option value="time">Time</option>
+                        <option value="schedule">Schedule</option>
+                    </select>
+                </div>
+
+                {node.type === "sensor" ? (
+                    <>
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                Sensor source
+                            </label>
+                            <select
+                                className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
+                                value={node.sensor_id}
+                                onChange={(e) => handleSensorChange(path, e.target.value)}
+                            >
+                                <option value="">Choose sensor device...</option>
+
+                                {sensors.map((sensor) => (
+                                    <option key={sensor.id} value={sensor.id}>
+                                        {sensor.hardware_id || sensor.id}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            <div>
+                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                    Metric
+                                </label>
+                                <input
+                                    className="w-full p-2 border border-gray-200 bg-gray-50 rounded-xl text-sm font-mono text-gray-600 cursor-not-allowed"
+                                    value={node.metric}
+                                    readOnly
+                                    disabled
+                                    placeholder="Auto from selected sensor"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                    Comparison
+                                </label>
+                                <select
+                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm font-bold bg-white"
+                                    value={node.operator}
+                                    onChange={(e) =>
+                                        updateSensorCondition(path, {
+                                            operator:
+                                                e.target
+                                                    .value as ConditionComparisonOperator,
+                                        })
+                                    }
+                                >
+                                    <option value=">">&gt;</option>
+                                    <option value="<">&lt;</option>
+                                    <option value="==">==</option>
+                                    <option value="!=">!=</option>
+                                    <option value=">=">&gt;=</option>
+                                    <option value="<=">&lt;=</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                    Threshold value
+                                </label>
+                                <input
+                                    type="number"
+                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm font-bold"
+                                    value={node.value}
+                                    placeholder="e.g. 30"
+                                    onChange={(e) =>
+                                        updateSensorCondition(path, {
+                                            value:
+                                                e.target.value === ""
+                                                    ? ""
+                                                    : Number(e.target.value),
+                                        })
+                                    }
+                                />
+                            </div>
+                        </div>
+                    </>
+                ) : node.type === "time" ? (
+                    <>
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                Time operator
+                            </label>
+                            <select
+                                className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
+                                value={node.operator}
+                                onChange={(e) =>
+                                    updateTimeCondition(path, {
+                                        operator:
+                                            e.target.value as TimeConditionOperator,
+                                    })
+                                }
+                            >
+                                <option value=">">&gt;</option>
+                                <option value="<">&lt;</option>
+                                <option value="==">==</option>
+                                <option value="!=">!=</option>
+                                <option value=">=">&gt;=</option>
+                                <option value="<=">&lt;=</option>
+                                <option value="between">between</option>
+                                <option value="not_between">not between</option>
+                            </select>
+                        </div>
+
+                        {node.operator === "between" || node.operator === "not_between" ? (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                <div>
+                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                        Start time
+                                    </label>
+                                    <input
+                                        type="time"
+                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                        value={node.start}
+                                        onChange={(e) =>
+                                            updateTimeCondition(path, {
+                                                start: e.target.value,
+                                            })
+                                        }
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                        End time
+                                    </label>
+                                    <input
+                                        type="time"
+                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                        value={node.end}
+                                        onChange={(e) =>
+                                            updateTimeCondition(path, {
+                                                end: e.target.value,
+                                            })
+                                        }
+                                    />
+                                </div>
+                            </div>
+                        ) : (
+                            <div>
+                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                    Time value
+                                </label>
+                                <input
+                                    type="time"
+                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                    value={node.value}
+                                    onChange={(e) =>
+                                        updateTimeCondition(path, {
+                                            value: e.target.value,
+                                        })
+                                    }
+                                />
+                            </div>
+                        )}
+                    </>
+                ) : (
+                    <>
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                Start from date and time
+                            </label>
+                            <input
+                                type="datetime-local"
+                                className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                value={node.anchor}
+                                onChange={(e) =>
+                                    updateScheduleCondition(path, {
+                                        anchor: e.target.value,
+                                    })
+                                }
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                            <div>
+                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                    Interval unit
+                                </label>
+                                <select
+                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm bg-white"
+                                    value={node.interval_unit}
+                                    onChange={(e) =>
+                                        updateScheduleCondition(path, {
+                                            interval_unit:
+                                                e.target.value as ScheduleIntervalUnit,
+                                        })
+                                    }
+                                >
+                                    <option value="hours">Hours</option>
+                                    <option value="days">Days</option>
+                                    <option value="weeks">Weeks</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                    Repeat every
+                                </label>
+                                <input
+                                    type="number"
+                                    min={1}
+                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                    value={node.interval_value}
+                                    onChange={(e) =>
+                                        updateScheduleCondition(path, {
+                                            interval_value:
+                                                e.target.value === ""
+                                                    ? ""
+                                                    : Number(e.target.value),
+                                        })
+                                    }
+                                    placeholder="e.g. 2"
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
+                                Trigger window (seconds)
+                            </label>
+                            <input
+                                type="number"
+                                min={0}
+                                className="w-full p-2 border border-gray-300 rounded-xl text-sm"
+                                value={node.window_seconds}
+                                onChange={(e) =>
+                                    updateScheduleCondition(path, {
+                                        window_seconds:
+                                            e.target.value === ""
+                                                ? ""
+                                                : Number(e.target.value),
+                                    })
+                                }
+                                placeholder="e.g. 300"
+                            />
+                            <p className="mt-1 text-[11px] text-gray-500">
+                                Rule is active at each interval for this number of seconds.
+                            </p>
+                        </div>
+                    </>
+                )}
+            </div>
+        )
+    }
+
+    const renderConditionNode = (
+        node: RuleConditionTreeNode,
+        path: number[],
+        depth = 0,
+    ) => {
+        if (isTreeGroupNode(node)) {
+            return (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[10px] font-bold text-indigo-500 uppercase tracking-wide">
+                            {depth === 0 ? "Root group" : `Group ${path.map((idx) => idx + 1).join(".")}`}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <select
+                                className="p-1.5 border border-indigo-200 rounded-lg text-[11px] font-bold bg-white text-indigo-700"
+                                value={node.operator}
+                                onChange={(e) =>
+                                    updateNodeAtPath(path, (currentNode) => {
+                                        if (!isTreeGroupNode(currentNode)) return currentNode
+                                        return {
+                                            ...currentNode,
+                                            operator: e.target.value as ConditionLogicalOperator,
+                                        }
+                                    })
+                                }
+                            >
+                                <option value="and">AND</option>
+                                <option value="or">OR</option>
+                            </select>
+
+                            {path.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => removeNodeAtPath(path)}
+                                    className="p-1.5 rounded-md hover:bg-red-50 text-red-600 transition-colors"
+                                    title="Remove group"
+                                >
+                                    <Trash2 size={14} />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="ml-1 space-y-3 border-l border-indigo-200 pl-3">
+                        {node.conditions.map((child, index) => {
+                            const childPath = [...path, index]
+                            return (
+                                <div key={childPath.join("-")} className="relative">
+                                    <div className="absolute -left-3 top-4 h-px w-3 bg-indigo-200" />
+                                    {renderConditionNode(child, childPath, depth + 1)}
+                                </div>
+                            )
+                        })}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={() => addConditionToGroup(path, "sensor")}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-xs font-semibold"
+                        >
+                            <Plus size={14} />
+                            Add condition
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => addGroupToGroup(path)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-xs font-semibold"
+                        >
+                            <Plus size={14} />
+                            Add group
+                        </button>
+                    </div>
+                </div>
+            )
+        }
+
+        return renderConditionLeaf(node, path)
     }
 
     if (!isOpen) return null
@@ -573,354 +1056,12 @@ export function RuleModal({
                             <label className="block text-[10px] font-bold text-indigo-400 uppercase text-center">
                                 If Conditions
                             </label>
-
-                            {formData.conditions.length > 1 && (
-                                <select
-                                    className="p-2 border border-indigo-200 rounded-xl text-xs font-bold bg-white"
-                                    value={formData.logicalOperator}
-                                    onChange={(e) =>
-                                        setFormData((prev) => ({
-                                            ...prev,
-                                            logicalOperator: e.target.value as ConditionLogicalOperator,
-                                        }))
-                                    }
-                                >
-                                    <option value="and">AND</option>
-                                    <option value="or">OR</option>
-                                </select>
-                            )}
+                            <span className="text-[11px] text-indigo-500">
+                                Nested AND/OR tree
+                            </span>
                         </div>
 
-                        <div className="space-y-3">
-                            {formData.conditions.map((condition, index) => (
-                                <div
-                                    key={index}
-                                    className="rounded-xl border border-indigo-100 bg-white p-3 space-y-3"
-                                >
-                                    <div className="flex items-center justify-between">
-                                        <div className="text-xs font-semibold text-gray-500">
-                                            Condition {index + 1}
-                                        </div>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => removeCondition(index)}
-                                            className="p-1.5 rounded-md hover:bg-red-50 text-red-600 transition-colors"
-                                            title="Remove condition"
-                                        >
-                                            <Trash2 size={14} />
-                                        </button>
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                            Condition type
-                                        </label>
-                                        <select
-                                            className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
-                                            value={condition.type}
-                                            onChange={(e) => {
-                                                const nextType = e.target.value as
-                                                    | "sensor"
-                                                    | "time"
-                                                    | "schedule"
-
-                                                updateCondition(
-                                                    index,
-                                                    nextType === "sensor"
-                                                        ? defaultSensorCondition()
-                                                        : nextType === "time"
-                                                            ? defaultTimeCondition()
-                                                            : defaultScheduleCondition(),
-                                                )
-                                            }}
-                                        >
-                                            <option value="sensor">Sensor</option>
-                                            <option value="time">Time</option>
-                                            <option value="schedule">Schedule</option>
-                                        </select>
-                                    </div>
-
-                                    {condition.type === "sensor" ? (
-                                        <>
-                                            <div>
-                                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                    Sensor source
-                                                </label>
-                                                <select
-                                                    className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
-                                                    value={condition.sensor_id}
-                                                    onChange={(e) => handleSensorChange(index, e.target.value)}
-                                                >
-                                                    <option value="">Choose sensor device...</option>
-
-                                                    {sensors.map((sensor) => (
-                                                        <option key={sensor.id} value={sensor.id}>
-                                                            {sensor.hardware_id || sensor.id}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-
-                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                                                <div>
-                                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                        Metric
-                                                    </label>
-                                                    <input
-                                                        className="w-full p-2 border border-gray-200 bg-gray-50 rounded-xl text-sm font-mono text-gray-600 cursor-not-allowed"
-                                                        value={condition.metric}
-                                                        readOnly
-                                                        disabled
-                                                        placeholder="Auto from selected sensor"
-                                                    />
-                                                </div>
-
-                                                <div>
-                                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                        Comparison
-                                                    </label>
-                                                    <select
-                                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm font-bold bg-white"
-                                                        value={condition.operator}
-                                                        onChange={(e) =>
-                                                            updateSensorCondition(index, {
-                                                                operator: e.target.value as ConditionComparisonOperator,
-                                                            })
-                                                        }
-                                                    >
-                                                        <option value=">">&gt;</option>
-                                                        <option value="<">&lt;</option>
-                                                        <option value="==">==</option>
-                                                        <option value="!=">!=</option>
-                                                        <option value=">=">&gt;=</option>
-                                                        <option value="<=">&lt;=</option>
-                                                    </select>
-                                                </div>
-
-                                                <div>
-                                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                        Threshold value
-                                                    </label>
-                                                    <input
-                                                        type="number"
-                                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm font-bold"
-                                                        value={condition.value}
-                                                        placeholder="e.g. 30"
-                                                        onChange={(e) =>
-                                                            updateSensorCondition(index, {
-                                                                value: e.target.value === "" ? "" : Number(e.target.value),
-                                                            })
-                                                        }
-                                                    />
-                                                </div>
-                                            </div>
-                                        </>
-                                    ) : condition.type === "time" ? (
-                                        <>
-                                            <div>
-                                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                    Time operator
-                                                </label>
-                                                <select
-                                                    className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm outline-none"
-                                                    value={condition.operator}
-                                                    onChange={(e) =>
-                                                        updateTimeCondition(index, {
-                                                            operator: e.target.value as TimeConditionOperator,
-                                                        })
-                                                    }
-                                                >
-                                                    <option value=">">&gt;</option>
-                                                    <option value="<">&lt;</option>
-                                                    <option value="==">==</option>
-                                                    <option value="!=">!=</option>
-                                                    <option value=">=">&gt;=</option>
-                                                    <option value="<=">&lt;=</option>
-                                                    <option value="between">between</option>
-                                                    <option value="not_between">not between</option>
-                                                </select>
-                                            </div>
-
-                                            {condition.operator === "between" ||
-                                            condition.operator === "not_between" ? (
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                                    <div>
-                                                        <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                            Start time
-                                                        </label>
-                                                        <input
-                                                            type="time"
-                                                            className="w-full p-2 border border-gray-300 rounded-xl text-sm"
-                                                            value={condition.start}
-                                                            onChange={(e) =>
-                                                                updateTimeCondition(index, {
-                                                                    start: e.target.value,
-                                                                })
-                                                            }
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                            End time
-                                                        </label>
-                                                        <input
-                                                            type="time"
-                                                            className="w-full p-2 border border-gray-300 rounded-xl text-sm"
-                                                            value={condition.end}
-                                                            onChange={(e) =>
-                                                                updateTimeCondition(index, {
-                                                                    end: e.target.value,
-                                                                })
-                                                            }
-                                                        />
-                                                    </div>
-                                                </div>
-                                            ) : (
-                                                <div>
-                                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                        Time value
-                                                    </label>
-                                                    <input
-                                                        type="time"
-                                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm"
-                                                        value={condition.value}
-                                                        onChange={(e) =>
-                                                            updateTimeCondition(index, {
-                                                                value: e.target.value,
-                                                            })
-                                                        }
-                                                    />
-                                                </div>
-                                            )}
-                                        </>
-                                    ) : (
-                                        <>
-                                            <div>
-                                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                    Start from date and time
-                                                </label>
-                                                <input
-                                                    type="datetime-local"
-                                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm"
-                                                    value={condition.anchor}
-                                                    onChange={(e) =>
-                                                        setFormData((prev) => ({
-                                                            ...prev,
-                                                            conditions: prev.conditions.map((item, i) =>
-                                                                i === index && item.type === "schedule"
-                                                                    ? { ...item, anchor: e.target.value }
-                                                                    : item,
-                                                            ),
-                                                        }))
-                                                    }
-                                                />
-                                            </div>
-
-                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                                <div>
-                                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                        Interval unit
-                                                    </label>
-                                                    <select
-                                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm bg-white"
-                                                        value={condition.interval_unit}
-                                                        onChange={(e) =>
-                                                            setFormData((prev) => ({
-                                                                ...prev,
-                                                                conditions: prev.conditions.map((item, i) =>
-                                                                    i === index && item.type === "schedule"
-                                                                        ? {
-                                                                              ...item,
-                                                                              interval_unit:
-                                                                                  e.target.value as ScheduleIntervalUnit,
-                                                                          }
-                                                                        : item,
-                                                                ),
-                                                            }))
-                                                        }
-                                                    >
-                                                        <option value="hours">Hours</option>
-                                                        <option value="days">Days</option>
-                                                        <option value="weeks">Weeks</option>
-                                                    </select>
-                                                </div>
-
-                                                <div>
-                                                    <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                        Repeat every
-                                                    </label>
-                                                    <input
-                                                        type="number"
-                                                        min={1}
-                                                        className="w-full p-2 border border-gray-300 rounded-xl text-sm"
-                                                        value={condition.interval_value}
-                                                        onChange={(e) =>
-                                                            setFormData((prev) => ({
-                                                                ...prev,
-                                                                conditions: prev.conditions.map((item, i) =>
-                                                                    i === index && item.type === "schedule"
-                                                                        ? {
-                                                                              ...item,
-                                                                              interval_value:
-                                                                                  e.target.value === ""
-                                                                                      ? ""
-                                                                                      : Number(e.target.value),
-                                                                          }
-                                                                        : item,
-                                                                ),
-                                                            }))
-                                                        }
-                                                        placeholder="e.g. 2"
-                                                    />
-                                                </div>
-                                            </div>
-
-                                            <div>
-                                                <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-1">
-                                                    Trigger window (seconds)
-                                                </label>
-                                                <input
-                                                    type="number"
-                                                    min={0}
-                                                    className="w-full p-2 border border-gray-300 rounded-xl text-sm"
-                                                    value={condition.window_seconds}
-                                                    onChange={(e) =>
-                                                        setFormData((prev) => ({
-                                                            ...prev,
-                                                            conditions: prev.conditions.map((item, i) =>
-                                                                i === index && item.type === "schedule"
-                                                                    ? {
-                                                                          ...item,
-                                                                          window_seconds:
-                                                                              e.target.value === ""
-                                                                                  ? ""
-                                                                                  : Number(e.target.value),
-                                                                      }
-                                                                    : item,
-                                                            ),
-                                                        }))
-                                                    }
-                                                    placeholder="e.g. 300"
-                                                />
-                                                <p className="mt-1 text-[11px] text-gray-500">
-                                                    Rule is active at each interval for this number of seconds.
-                                                </p>
-                                            </div>
-                                        </>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={addCondition}
-                            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-sm font-semibold"
-                        >
-                            <Plus size={16} />
-                            Add condition
-                        </button>
+                        {renderConditionNode(formData.conditionTree, [])}
                     </div>
 
                     <div className="pt-2">

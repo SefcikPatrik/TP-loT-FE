@@ -498,9 +498,11 @@ export default function DeviceGroupsPage() {
 
                                                 <AutomationPanel
                                                     rules={groupRules}
+                                                    groupDevices={selectedGroup.devices}
                                                     loading={groupRulesLoading}
                                                     onEdit={handleEditRule}
                                                     onDelete={handleDeleteRule}
+                                                    onRuleUpdated={handleRuleSaved}
                                                 />
                                             </div>
 
