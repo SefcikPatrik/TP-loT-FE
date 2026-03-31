@@ -170,6 +170,14 @@ function validateConditionNode(node: ConditionNode): string | null {
         if (!Array.isArray(node.conditions) || node.conditions.length === 0) {
             return "Group must contain at least one condition."
         }
+
+        for (let i = 0; i < node.conditions.length; i++) {
+            const childError = validateConditionNode(node.conditions[i])
+            if (childError) {
+                return `Child ${i + 1}: ${childError}`
+            }
+        }
+
         return null
     }
 
@@ -425,6 +433,14 @@ function getRuleTargets(rule: DjangoConditionRule): string[] {
     return []
 }
 
+function shortConditionLabel(node: ConditionNode): string {
+    if (isConditionGroupNode(node)) return node.operator === "or" ? "OR group" : "AND group"
+    if (isSensorConditionNode(node)) return `Sensor ${node.device_id || "?"}`
+    if (isTimeConditionNode(node)) return "Time condition"
+    if (isScheduleConditionNode(node)) return "Schedule condition"
+    return "Unknown condition"
+}
+
 export function AutomationPanel({
     rules,
     groupDevices,
@@ -450,6 +466,71 @@ export function AutomationPanel({
     const [draftNode, setDraftNode] = useState<ConditionNode | null>(null)
     const [inlineSaving, setInlineSaving] = useState(false)
     const [inlineError, setInlineError] = useState<string | null>(null)
+
+    const createDefaultNode = (
+        kind: "sensor" | "time" | "schedule" | "andGroup" | "orGroup",
+    ): ConditionNode => {
+        if (kind === "sensor") {
+            const firstSensor = sensors[0]
+            return {
+                type: "sensor",
+                device_id: firstSensor?.id ?? "",
+                metric: firstSensor?.sensor_kind?.trim() || "value",
+                operator: ">",
+                value: 0,
+            }
+        }
+
+        if (kind === "time") {
+            return {
+                type: "time",
+                operator: ">=",
+                value: "06:00",
+            }
+        }
+
+        if (kind === "schedule") {
+            const now = new Date()
+            now.setSeconds(0, 0)
+
+            return {
+                type: "schedule",
+                anchor: now.toISOString(),
+                interval_unit: "hours",
+                interval_value: 1,
+                window_seconds: 300,
+            }
+        }
+
+        return {
+            operator: kind === "orGroup" ? "or" : "and",
+            conditions: [createDefaultNode("time")],
+        }
+    }
+
+    const addChildToDraftGroup = (
+        kind: "sensor" | "time" | "schedule" | "andGroup" | "orGroup",
+    ) => {
+        setDraftNode((prev) => {
+            if (!prev || !isConditionGroupNode(prev)) return prev
+            return {
+                ...prev,
+                conditions: [...prev.conditions, createDefaultNode(kind)],
+            }
+        })
+    }
+
+    const removeChildFromDraftGroup = (childIndex: number) => {
+        setDraftNode((prev) => {
+            if (!prev || !isConditionGroupNode(prev)) return prev
+            if (prev.conditions.length <= 1) return prev
+
+            return {
+                ...prev,
+                conditions: prev.conditions.filter((_, idx) => idx !== childIndex),
+            }
+        })
+    }
 
     if (loading) {
         return <div className="text-xs text-gray-500 animate-pulse">Loading rules...</div>
@@ -554,6 +635,47 @@ export function AutomationPanel({
             <div className="text-[11px] text-red-600">{inlineError}</div>
         ) : null
 
+        const rootConvertActions =
+            path.length === 0 && !isConditionGroupNode(draftNode) ? (
+                <div className="mt-2">
+                    <div className="mb-1 block text-[10px] font-semibold uppercase text-gray-500">
+                        Need more branches?
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setDraftNode((prev) => {
+                                    if (!prev || isConditionGroupNode(prev)) return prev
+                                    return {
+                                        operator: "and",
+                                        conditions: [prev, createDefaultNode("time")],
+                                    }
+                                })
+                            }
+                            className="rounded-md border border-indigo-200 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >
+                            Convert to AND group
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setDraftNode((prev) => {
+                                    if (!prev || isConditionGroupNode(prev)) return prev
+                                    return {
+                                        operator: "or",
+                                        conditions: [prev, createDefaultNode("time")],
+                                    }
+                                })
+                            }
+                            className="rounded-md border border-indigo-200 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >
+                            Convert to OR group
+                        </button>
+                    </div>
+                </div>
+            ) : null
+
         if (isConditionGroupNode(draftNode)) {
             return (
                 <div className="rounded-md border border-indigo-200 bg-white p-2.5 w-full max-w-xl">
@@ -581,6 +703,77 @@ export function AutomationPanel({
                             <option value="or">OR</option>
                         </select>
                     </div>
+
+                    <div className="mt-2">
+                        <div className="mb-1 block text-[10px] font-semibold uppercase text-gray-500">
+                            Add child
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                            <button
+                                type="button"
+                                disabled={sensors.length === 0}
+                                onClick={() => addChildToDraftGroup("sensor")}
+                                className="rounded-md border border-emerald-200 px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                            >
+                                + Sensor
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => addChildToDraftGroup("time")}
+                                className="rounded-md border border-amber-200 px-2 py-1 text-[10px] font-semibold text-amber-700 hover:bg-amber-50"
+                            >
+                                + Time
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => addChildToDraftGroup("schedule")}
+                                className="rounded-md border border-indigo-200 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                            >
+                                + Schedule
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => addChildToDraftGroup("andGroup")}
+                                className="rounded-md border border-indigo-200 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                            >
+                                + AND group
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => addChildToDraftGroup("orGroup")}
+                                className="rounded-md border border-indigo-200 px-2 py-1 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                            >
+                                + OR group
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="mt-2">
+                        <div className="mb-1 block text-[10px] font-semibold uppercase text-gray-500">
+                            Children
+                        </div>
+                        <div className="space-y-1">
+                            {draftNode.conditions.map((child, idx) => (
+                                <div
+                                    key={`${idx}-${shortConditionLabel(child)}`}
+                                    className="flex items-center justify-between rounded-md border border-gray-200 px-2 py-1"
+                                >
+                                    <span className="text-[11px] text-gray-700">
+                                        {idx + 1}. {shortConditionLabel(child)}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={draftNode.conditions.length <= 1}
+                                        onClick={() => removeChildFromDraftGroup(idx)}
+                                        className="rounded border border-red-200 px-1.5 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                    >
+                                        Remove
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                    {rootConvertActions}
                     <div className="mt-2">{inlineErrorNode}</div>
                     {commonActions}
                 </div>
@@ -690,6 +883,7 @@ export function AutomationPanel({
                         </div>
                     </div>
 
+                    {rootConvertActions}
                     <div className="mt-2">{inlineErrorNode}</div>
                     {commonActions}
                 </div>
@@ -789,6 +983,7 @@ export function AutomationPanel({
                         )}
                     </div>
 
+                    {rootConvertActions}
                     <div className="mt-2">{inlineErrorNode}</div>
                     {commonActions}
                 </div>
@@ -979,7 +1174,7 @@ export function AutomationPanel({
                                         </div>
                                     </div>
                                     <div className="mt-1 text-[10px] text-gray-400">
-                                        Click a node to edit it inline.
+                                        Click a node to edit inline. Click a group to add leaves or AND/OR subgroups.
                                     </div>
                                 </div>
                             </div>
