@@ -17,15 +17,17 @@ export default function LoginPage() {
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault()
         setError("")
-        setIsLoading(true)
+        const normalizedEmail = email.trim()
 
         try {
-            if (!email || !password) {
+            if (!normalizedEmail || !password) {
                 setError("Please enter email and password")
                 return
             }
 
-            const res = await loginUser({ email, password })
+            setIsLoading(true)
+
+            const res = await loginUser({ email: normalizedEmail, password })
 
             if (res?.detail !== "Login OK") {
                 setError("Login failed")
@@ -33,7 +35,7 @@ export default function LoginPage() {
             }
 
             localStorage.setItem("vh_logged_in", "1")
-            localStorage.setItem("vh_user_email", email)
+            localStorage.setItem("vh_user_email", normalizedEmail)
 
             if (res.id) {
                 localStorage.setItem("userId", String(res.id))

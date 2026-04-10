@@ -7,8 +7,8 @@ import { deleteDevice, DjangoDevice, DjangoDeviceGroup, getDevices, getDeviceGro
 import { DeviceLogsModal } from "./_components/DeviceLogsModal"
 import { EditDeviceModal } from "./_components/EditDeviceModal"
 import { UiDevice, buildGroupMap, mapDjangoDeviceToUi } from "./_lib/device-ui"
-import {CreateDeviceModal} from "@/app/dashboard/devices/_components/CreateDeviceModal";
-import {DevicesTable} from "@/app/dashboard/devices/_components/DevicesTable";
+import { CreateDeviceModal } from "./_components/CreateDeviceModal"
+import { DevicesTable } from "./_components/DevicesTable"
 
 export default function DevicesPage() {
     const [sidebarOpen, setSidebarOpen] = useState(true)

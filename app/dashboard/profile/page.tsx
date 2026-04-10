@@ -48,15 +48,41 @@ export default function ProfilePage() {
     const handleSaveProfile = async () => {
         if (!profile) return
 
+        const trimmedName = profile.name.trim()
+        const trimmedEmail = profile.email.trim()
+        const trimmedTimezone = profile.timezone.trim()
+
+        if (!trimmedName) {
+            setError("Name is required.")
+            return
+        }
+
+        if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+            setError("Please enter a valid email address.")
+            return
+        }
+
+        if (!trimmedTimezone) {
+            setError("Timezone is required.")
+            return
+        }
+
+        try {
+            new Intl.DateTimeFormat(undefined, { timeZone: trimmedTimezone })
+        } catch {
+            setError("Please enter a valid IANA timezone (e.g. Europe/Bratislava).")
+            return
+        }
+
         try {
             setSaving(true)
             setError(null)
             setSaved(false)
 
             const payload = {
-                name: profile.name.trim(),
-                email: profile.email.trim(),
-                timezone: profile.timezone.trim(),
+                name: trimmedName,
+                email: trimmedEmail,
+                timezone: trimmedTimezone,
             }
 
             let updated: DjangoUser
@@ -134,6 +160,7 @@ export default function ProfilePage() {
                                                         name: e.target.value,
                                                     })
                                                 }
+                                                maxLength={128}
                                                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
                                             />
                                         </div>
@@ -151,6 +178,7 @@ export default function ProfilePage() {
                                                         email: e.target.value,
                                                     })
                                                 }
+                                                maxLength={254}
                                                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
                                             />
                                         </div>
@@ -168,6 +196,7 @@ export default function ProfilePage() {
                                                         timezone: e.target.value,
                                                     })
                                                 }
+                                                maxLength={64}
                                                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
                                                 placeholder="e.g. Europe/Bratislava"
                                             />

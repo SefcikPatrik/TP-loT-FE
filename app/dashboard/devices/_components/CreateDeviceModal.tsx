@@ -2,7 +2,8 @@
 
 import { useState } from "react"
 import { X } from "lucide-react"
-import {createDevice, DjangoDevice, DjangoDeviceGroup, DjangoDeviceType} from "@/lib/api/api"
+import { createDevice, DjangoDevice, DjangoDeviceGroup, DjangoDeviceType } from "@/lib/api/api"
+import { validateAndNormalizeDeviceForm } from "../_lib/device-form"
 
 export function CreateDeviceModal({
                                       isOpen,
@@ -51,13 +52,18 @@ export function CreateDeviceModal({
         e.preventDefault()
         setError(null)
 
-        if (!id.trim()) {
-            setError("ID je povinné.")
-            return
-        }
+        const validation = validateAndNormalizeDeviceForm({
+            id,
+            hardwareId,
+            address,
+            type,
+            sensorKind,
+            selectedGroupIds,
+            requireId: true,
+        })
 
-        if (type === "sensor" && !sensorKind.trim()) {
-            setError("Sensor kind is required for sensor devices.")
+        if (!validation.ok) {
+            setError(validation.error)
             return
         }
 
@@ -65,12 +71,12 @@ export function CreateDeviceModal({
             setLoading(true)
 
             const payload = {
-                id: id.trim(),
-                hardware_id: hardwareId.trim() || null,
-                address: address.trim() || null,
-                type,
-                sensor_kind: type === "sensor" ? sensorKind.trim() || null : null,
-                groups: selectedGroupIds.length > 0 ? selectedGroupIds : undefined,
+                id: validation.data.id!,
+                hardware_id: validation.data.hardware_id,
+                address: validation.data.address,
+                type: validation.data.type,
+                sensor_kind: validation.data.sensor_kind,
+                groups: validation.data.groups.length > 0 ? validation.data.groups : undefined,
             }
 
             const created = await createDevice(payload)
@@ -108,6 +114,8 @@ export function CreateDeviceModal({
                             type="text"
                             value={id}
                             onChange={(e) => setId(e.target.value)}
+                            maxLength={64}
+                            required
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                             placeholder="napr. valve-003"
                         />
@@ -122,6 +130,7 @@ export function CreateDeviceModal({
                             type="text"
                             value={hardwareId}
                             onChange={(e) => setHardwareId(e.target.value)}
+                            maxLength={128}
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                             placeholder="napr. HW-VALVE-003"
                         />
@@ -133,6 +142,7 @@ export function CreateDeviceModal({
                             type="text"
                             value={address}
                             onChange={(e) => setAddress(e.target.value)}
+                            maxLength={255}
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                             placeholder="napr. 192.168.0.12"
                         />
@@ -162,6 +172,7 @@ export function CreateDeviceModal({
                                 type="text"
                                 value={sensorKind}
                                 onChange={(e) => setSensorKind(e.target.value)}
+                                maxLength={64}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                                 placeholder="e.g. temperature, humidity, moisture"
                             />

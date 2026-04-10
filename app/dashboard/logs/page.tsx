@@ -106,7 +106,7 @@ function formatMeta(meta: any): string {
     return parts.length ? parts.join(" • ") : "—"
 }
 
-type DeviceOption = { id: string; label: string; hardware_id?: string | null; type?: string }
+type DeviceOption = { id: string; label: string; type?: string }
 type GroupOption = { id: number; label: string }
 
 type RawLog = {
@@ -148,7 +148,6 @@ export default function LogsPage() {
     const [searchText, setSearchText] = useState("")
     const [deviceFilterId, setDeviceFilterId] = useState<"all" | string>("all")
     const [groupFilterId, setGroupFilterId] = useState<"all" | number>("all")
-    const [hardwareFilter, setHardwareFilter] = useState<"all" | string>("all")
     const [levelFilter, setLevelFilter] = useState<"all" | UiLevel>("all")
     const [limit, setLimit] = useState<number>(50)
     const [page, setPage] = useState<number>(1)
@@ -175,7 +174,7 @@ export default function LogsPage() {
                 const dOpts: DeviceOption[] = devices.map((d) => {
                     const name = d.hardware_id?.trim() ? d.hardware_id : d.id
                     const label = `${name} (${d.type})`
-                    return { id: d.id, label, hardware_id: d.hardware_id ?? null, type: d.type }
+                    return { id: d.id, label, type: d.type }
                 })
                 dOpts.sort((a, b) => a.label.localeCompare(b.label))
 
@@ -213,7 +212,6 @@ export default function LogsPage() {
                 ordering,
                 device: deviceFilterId === "all" ? undefined : deviceFilterId,
                 group: groupFilterId === "all" ? undefined : groupFilterId,
-                hardware_id: hardwareFilter === "all" ? undefined : hardwareFilter,
                 priority: levelFilter === "all" ? undefined : LEVEL_TO_PRIORITY[levelFilter],
             }
 
@@ -258,7 +256,7 @@ export default function LogsPage() {
         return () => {
             cancelled = true
         }
-    }, [deviceFilterId, groupFilterId, hardwareFilter, levelFilter, limit, page, ordering])
+    }, [deviceFilterId, groupFilterId, levelFilter, limit, page, ordering])
 
     const deviceLabelMap = useMemo(() => new Map(deviceOptions.map((d) => [d.id, d.label])), [deviceOptions])
     const groupLabelMap = useMemo(() => new Map(groupOptions.map((g) => [g.id, g.label])), [groupOptions])
@@ -305,9 +303,8 @@ export default function LogsPage() {
         setSearchText("")
         setDeviceFilterId("all")
         setGroupFilterId("all")
-        setHardwareFilter("all")
         setLevelFilter("all")
-        setLimit(1000)
+        setLimit(50)
         setOrdering("-timestamp")
         setPage(1)
     }

@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react"
 import { X } from "lucide-react"
-import {DjangoDevice, DjangoDeviceGroup, DjangoDeviceType, updateDevice} from "@/lib/api/api"
+import { DjangoDevice, DjangoDeviceGroup, DjangoDeviceType, updateDevice } from "@/lib/api/api"
 import { UiDevice } from "../_lib/device-ui"
+import { validateAndNormalizeDeviceForm } from "../_lib/device-form"
 
 export function EditDeviceModal({
                                     isOpen,
@@ -53,8 +54,17 @@ export function EditDeviceModal({
         e.preventDefault()
         setError(null)
 
-        if (type === "sensor" && !sensorKind.trim()) {
-            setError("Sensor kind is required for sensor devices.")
+        const validation = validateAndNormalizeDeviceForm({
+            hardwareId,
+            address,
+            type,
+            sensorKind,
+            selectedGroupIds,
+            requireId: false,
+        })
+
+        if (!validation.ok) {
+            setError(validation.error)
             return
         }
 
@@ -62,11 +72,11 @@ export function EditDeviceModal({
             setLoading(true)
 
             const payload = {
-                hardware_id: hardwareId.trim() || null,
-                address: address.trim() || null,
-                type,
-                sensor_kind: type === "sensor" ? sensorKind.trim() || null : null,
-                groups: selectedGroupIds,
+                hardware_id: validation.data.hardware_id,
+                address: validation.data.address,
+                type: validation.data.type,
+                sensor_kind: validation.data.sensor_kind,
+                groups: validation.data.groups,
             }
 
             const updated = await updateDevice(device.id, payload)
@@ -112,6 +122,7 @@ export function EditDeviceModal({
                             type="text"
                             value={hardwareId}
                             onChange={(e) => setHardwareId(e.target.value)}
+                            maxLength={128}
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                         />
                     </div>
@@ -122,6 +133,7 @@ export function EditDeviceModal({
                             type="text"
                             value={address}
                             onChange={(e) => setAddress(e.target.value)}
+                            maxLength={255}
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                         />
                     </div>
@@ -150,6 +162,7 @@ export function EditDeviceModal({
                                 type="text"
                                 value={sensorKind}
                                 onChange={(e) => setSensorKind(e.target.value)}
+                                maxLength={64}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                                 placeholder="e.g. temperature, humidity, moisture"
                             />

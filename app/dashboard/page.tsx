@@ -13,32 +13,21 @@ import {
     getConditionRules,
     deleteConditionRule,
 } from "@/lib/api/api"
-import {AutomationPanel} from "@/components/animation-panel";
-import {RuleModal} from "@/components/rule-modal";
-
-type DeviceGroupOverall = "ok" | "warning" | "error"
-
-type DeviceGroupStatus = {
-    overall?: DeviceGroupOverall
-    last_updated?: string
-    pressure?: number
-    flow_rate?: number
-    temperature?: number
-    uptime_hours?: number
-    [key: string]: unknown
-}
-
-type DeviceTypeFilter = "all" | "valve" | "bulb" | "door" | "sensor" | "other"
-type StatusFilter = "all" | DeviceGroupOverall
-
-type UiDeviceGroup = DjangoDeviceGroup & {
-    devices: DjangoDevice[]
-    computed_overall: DeviceGroupOverall
-    computed_last_updated: string | null
-    onlineCount: number
-    offlineCount: number
-    metrics: DeviceGroupStatus | null
-}
+import { AutomationPanel } from "@/components/animation-panel"
+import { RuleModal } from "@/components/rule-modal"
+import {
+    DeviceTypeFilter,
+    StatusFilter,
+    UiDeviceGroup,
+    computeGroupLastUpdated,
+    computeGroupOverall,
+    formatEffectiveConfig,
+    getDeviceLastSeen,
+    getDeviceOnline,
+    getStatusColor,
+    levelDot,
+    priorityToLevel,
+} from "./_lib/group-devices"
 
 type LogEntry = {
     id?: number
@@ -50,95 +39,6 @@ type LogEntry = {
     group_name?: string | null
     hardware_id?: string | null
     meta?: any
-}
-
-function getDeviceOnline(device: any): boolean {
-    return device?.status?.online === true
-}
-
-function getDeviceLastSeen(device: any): string | null {
-    const v = device?.status?.last_seen
-    return v ? String(v) : null
-}
-
-function computeGroupOverall(group: DjangoDeviceGroup, devices: DjangoDevice[]): DeviceGroupOverall {
-    const st = (group as any)?.status as DeviceGroupStatus | null | undefined
-    if (st?.overall === "ok" || st?.overall === "warning" || st?.overall === "error") return st.overall
-
-    if (!devices.length) return "ok"
-
-    const offlineCount = devices.filter((d: any) => !getDeviceOnline(d)).length
-    if (offlineCount === devices.length) return "error"
-    if (offlineCount > 0) return "warning"
-    return "ok"
-}
-
-function computeGroupLastUpdated(group: DjangoDeviceGroup, devices: DjangoDevice[]): string | null {
-    const st = (group as any)?.status as DeviceGroupStatus | null | undefined
-    if (st?.last_updated) return String(st.last_updated)
-
-    const lastSeenDates = devices
-        .map((d: any) => getDeviceLastSeen(d))
-        .filter(Boolean)
-        .map((iso) => new Date(iso as string).getTime())
-        .filter((t) => !Number.isNaN(t))
-
-    if (lastSeenDates.length) {
-        const max = Math.max(...lastSeenDates)
-        return new Date(max).toISOString()
-    }
-
-    return null
-}
-
-function getStatusColor(status: DeviceGroupOverall) {
-    switch (status) {
-        case "ok":
-            return "bg-green-100 text-green-800"
-        case "warning":
-            return "bg-amber-100 text-amber-800"
-        case "error":
-            return "bg-red-100 text-red-800"
-        default:
-            return "bg-gray-100 text-gray-800"
-    }
-}
-
-function priorityToLevel(p: number) {
-    if (p >= 50) return "CRITICAL"
-    if (p >= 40) return "ERROR"
-    if (p >= 30) return "WARNING"
-    if (p >= 20) return "INFO"
-    return "DEBUG"
-}
-
-function levelDot(level: string) {
-    switch (level) {
-        case "CRITICAL":
-            return "bg-red-500"
-        case "ERROR":
-            return "bg-red-500"
-        case "WARNING":
-            return "bg-amber-500"
-        case "INFO":
-            return "bg-blue-500"
-        default:
-            return "bg-gray-500"
-    }
-}
-
-function formatEffectiveConfig(device: any): string {
-    const cfg = device?.effective_config
-    if (!cfg || typeof cfg !== "object") return "—"
-    const entries = Object.entries(cfg).slice(0, 4)
-    if (!entries.length) return "—"
-    return entries.map(([k, v]) => `${k}: ${String(v)}`).join(" • ")
-}
-
-function formatMetricValue(v: any) {
-    if (v === undefined || v === null || v === "") return "—"
-    if (typeof v === "number") return Number.isFinite(v) ? String(v) : "—"
-    return String(v)
 }
 
 export default function DeviceGroupsPage() {
@@ -162,7 +62,6 @@ export default function DeviceGroupsPage() {
     const [ruleModalOpen, setRuleModalOpen] = useState(false)
     const [groupRules, setGroupRules] = useState<DjangoConditionRule[]>([])
     const [groupRulesLoading, setGroupRulesLoading] = useState(false)
-    const [jsonModalOpen, setJsonModalOpen] = useState(false)
     const [editingRule, setEditingRule] = useState<DjangoConditionRule | null>(null)
 
     const handleEditRule = (rule: DjangoConditionRule) => {
@@ -197,11 +96,11 @@ export default function DeviceGroupsPage() {
     const loadLogsSummary = async () => {
         try {
             const res = await getSystemLogs({ limit: 200, ordering: "-timestamp" } as any)
-            const logs = (res?.logs ?? []) as any[]
+            const logs = res?.logs ?? []
             const issues = { warning: 0, error: 0, critical: 0 }
 
             for (const l of logs) {
-                const p = Number(l?.priority ?? 20)
+                const p = Number(l.priority ?? 20)
                 if (p >= 50) issues.critical++
                 else if (p >= 40) issues.error++
                 else if (p >= 30) issues.warning++
@@ -222,17 +121,17 @@ export default function DeviceGroupsPage() {
 
             const groupsWithDevices: UiDeviceGroup[] = (groupsData as DjangoDeviceGroup[]).map((g) => {
                 const groupDevices = (devicesData as DjangoDevice[]).filter((d) => {
-                    const groupIds = (d as any).groups as number[] | undefined
-                    return Array.isArray(groupIds) && groupIds.includes(g.id)
+                    const groupIds = Array.isArray(d.groups)
+                        ? d.groups.map((group) => (typeof group === "number" ? group : group.id))
+                        : []
+                    return groupIds.includes(g.id)
                 })
 
-                const onlineCount = groupDevices.filter((d: any) => getDeviceOnline(d)).length
+                const onlineCount = groupDevices.filter((d) => getDeviceOnline(d)).length
                 const offlineCount = groupDevices.length - onlineCount
 
                 const computed_overall = computeGroupOverall(g, groupDevices)
                 const computed_last_updated = computeGroupLastUpdated(g, groupDevices)
-
-                const metrics = ((g as any)?.status as DeviceGroupStatus | null | undefined) ?? null
 
                 return {
                     ...(g as any),
@@ -241,7 +140,6 @@ export default function DeviceGroupsPage() {
                     offlineCount,
                     computed_overall,
                     computed_last_updated,
-                    metrics,
                 }
             })
 
@@ -331,7 +229,7 @@ export default function DeviceGroupsPage() {
     }, [deviceGroups, searchText, deviceTypeFilter, statusFilter])
 
     const totalDevices = devices.length
-    const onlineDevices = devices.filter((d: any) => getDeviceOnline(d)).length
+    const onlineDevices = devices.filter((d) => getDeviceOnline(d)).length
     const offlineDevices = totalDevices - onlineDevices
     const deviceGroupsCount = deviceGroups.length
 
@@ -445,13 +343,6 @@ export default function DeviceGroupsPage() {
                                                 <h3 className="text-lg font-bold text-gray-900 flex-1 break-words">
                                                     {selectedGroup.name}
                                                 </h3>
-                                                <button
-                                                    onClick={handleRefresh}
-                                                    className="p-2 hover:bg-gray-200 rounded-lg transition-colors flex-shrink-0"
-                                                    title="Refresh"
-                                                >
-                                                    <RefreshCw size={18} className={`text-gray-600 ${refreshing ? "animate-spin" : ""}`} />
-                                                </button>
                                             </div>
 
                                             <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -506,38 +397,6 @@ export default function DeviceGroupsPage() {
                                                 />
                                             </div>
 
-                                            <div>
-                                                <h4 className="font-semibold text-gray-900 mb-3 text-sm md:text-base">Key metrics</h4>
-
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                                    <div className="border border-gray-200 rounded-lg p-3">
-                                                        <div className="text-xs text-gray-500">Pressure</div>
-                                                        <div className="text-sm font-semibold text-gray-900 mt-1">
-                                                            {formatMetricValue(selectedGroup.metrics?.pressure)} {selectedGroup.metrics?.pressure != null ? "bar" : ""}
-                                                        </div>
-                                                    </div>
-                                                    <div className="border border-gray-200 rounded-lg p-3">
-                                                        <div className="text-xs text-gray-500">Flow rate</div>
-                                                        <div className="text-sm font-semibold text-gray-900 mt-1">
-                                                            {formatMetricValue(selectedGroup.metrics?.flow_rate)} {selectedGroup.metrics?.flow_rate != null ? "L/min" : ""}
-                                                        </div>
-                                                    </div>
-                                                    <div className="border border-gray-200 rounded-lg p-3">
-                                                        <div className="text-xs text-gray-500">Temperature</div>
-                                                        <div className="text-sm font-semibold text-gray-900 mt-1">
-                                                            {formatMetricValue(selectedGroup.metrics?.temperature)} {selectedGroup.metrics?.temperature != null ? "°C" : ""}
-                                                        </div>
-                                                    </div>
-                                                    <div className="border border-gray-200 rounded-lg p-3">
-                                                        <div className="text-xs text-gray-500">Uptime</div>
-                                                        <div className="text-sm font-semibold text-gray-900 mt-1">
-                                                            {formatMetricValue(selectedGroup.metrics?.uptime_hours)}{" "}
-                                                            {selectedGroup.metrics?.uptime_hours != null ? "h" : ""}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-
                                             {/* Devices in this group */}
                                             <div>
                                                 <h4 className="font-semibold text-gray-900 mb-3 text-sm md:text-base">
@@ -548,7 +407,7 @@ export default function DeviceGroupsPage() {
                                                     <p className="text-xs text-gray-500">This group has no devices yet.</p>
                                                 ) : (
                                                     <div className="space-y-2">
-                                                        {selectedGroup.devices.map((device: any) => {
+                                                        {selectedGroup.devices.map((device) => {
                                                             const online = getDeviceOnline(device)
                                                             const lastSeen = getDeviceLastSeen(device)
                                                             return (
@@ -763,25 +622,6 @@ export default function DeviceGroupsPage() {
                 rule={editingRule}
                 onSuccess={handleRuleSaved}
             />
-
-            {/* JSON Modal */}
-            {jsonModalOpen && selectedGroup && (
-                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-                    <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[80vh] overflow-auto">
-                        <div className="p-4 md:p-6 border-b border-gray-200 flex items-center justify-between sticky top-0 bg-white">
-                            <h3 className="text-base md:text-lg font-bold text-gray-900 break-words">{selectedGroup.name}</h3>
-                            <button onClick={() => setJsonModalOpen(false)} className="text-gray-500 hover:text-gray-700 flex-shrink-0">
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="p-4 md:p-6">
-              <pre className="bg-gray-50 p-4 rounded-lg overflow-x-auto text-xs md:text-sm font-mono text-gray-800 break-words">
-                {JSON.stringify(selectedGroup, null, 2)}
-              </pre>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     )
 }

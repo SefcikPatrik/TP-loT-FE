@@ -105,12 +105,6 @@ export interface DjangoUser {
 
 export type DjangoDeviceType = "valve" | "bulb" | "door" | "sensor" | "other"
 
-export interface DjangoDeviceGroup {
-    id: number
-    name: string
-    status: any
-}
-
 export interface DjangoDevice {
     id: string
     hardware_id: string | null
