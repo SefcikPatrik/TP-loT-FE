@@ -7,12 +7,11 @@ interface SidebarNavProps {
   activeTab: SidebarTab
 }
 
-type SidebarTab = "groups" | "devices" | "automation" | "logs" | "profile"
+type SidebarTab = "groups" | "devices" | "logs" | "profile"
 
 const navigationItems: Array<{ id: SidebarTab; label: string; icon: string; href: string }> = [
   { id: "groups", label: "Device Groups", icon: "👥", href: "/dashboard" },
   { id: "devices", label: "Devices", icon: "🔌", href: "/dashboard/devices" },
-  { id: "automation", label: "Automation", icon: "⚙️", href: "/dashboard/automation" },
   { id: "logs", label: "Logs", icon: "📝", href: "/dashboard/logs" },
   { id: "profile", label: "Profile", icon: "👤", href: "/dashboard/profile" },
 ]
